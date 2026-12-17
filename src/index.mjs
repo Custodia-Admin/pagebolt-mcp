@@ -924,6 +924,7 @@ function createConfiguredServer() {
     instructions: SERVER_INSTRUCTIONS,
   });
   keepLegacyValidationErrors(srv);
+  cancelRequestIdZero(srv);
   registerTools(toolRegistrar(srv));
   registerPrompts(promptRegistrar(srv));
   registerResources(resourceRegistrar(srv));
@@ -962,6 +963,29 @@ function keepLegacyValidationErrors(srv) {
       if (parsed.success || !parsed.error) throw err;
       throw legacyError(toolName, parsed);
     }
+  };
+}
+
+/**
+ * The SDK's notifications/cancelled handler (shared/protocol.js `_oncancel`)
+ * ignores falsy request ids, so a client whose tools/call had id 0 could not
+ * cancel it: polling, progress and the final response carried on. 0 is a valid
+ * JSON-RPC id; abort that request's handler the same way the SDK does for every
+ * other id. Other ids still go through the SDK unchanged.
+ */
+function cancelRequestIdZero(srv) {
+  const protocol = srv.server;
+  if (!protocol || typeof protocol._oncancel !== 'function') return;
+  const sdkOnCancel = protocol._oncancel.bind(protocol);
+  protocol._oncancel = async (notification) => {
+    const params = notification && notification.params;
+    if (params && params.requestId === 0) {
+      const controllers = protocol._requestHandlerAbortControllers;
+      const controller = controllers && typeof controllers.get === 'function' ? controllers.get(0) : undefined;
+      if (controller) controller.abort(params.reason);
+      return;
+    }
+    return sdkOnCancel(notification);
   };
 }
 
