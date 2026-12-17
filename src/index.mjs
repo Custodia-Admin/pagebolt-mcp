@@ -200,9 +200,9 @@ async function fetchSameOrigin(url, init) {
   let { method = 'GET', body } = init;
   for (let hop = 0; ; hop++) {
     const res = await fetch(current, { ...init, method, body, redirect: 'manual' });
-    if (!REDIRECT_STATUSES.has(res.status)) return res;
+    if (!REDIRECT_STATUSES.has(res.status)) return capResponse(res);
     const location = res.headers.get('location');
-    if (!location) return res;
+    if (!location) return capResponse(res);
     const next = new URL(location, current);
     try { if (res.body && typeof res.body.cancel === 'function') await res.body.cancel(); } catch { /* ignore */ }
     if (next.origin !== origin) {
@@ -221,6 +221,91 @@ async function fetchSameOrigin(url, init) {
     }
     current = next.href;
   }
+}
+
+// ─── Size limits (audit 2026-12-17, MCP-DIST-4) ──────────────────
+// Request bodies: the API's own express.json limits (src/server.js: 5mb on
+// /api/v1/og-image, 2mb everywhere else this server calls) and setupPage()'s
+// 50,000-character cap on injectJs / injectCss (screenshot, inspect, diff).
+// Anything over these is rejected by the API anyway; refusing it here avoids
+// uploading it. Responses: streamed with a byte cap (PAGEBOLT_MCP_MAX_RESPONSE_MB,
+// default 150 = the API's largest accepted base64 video payload) instead of
+// being buffered whole.
+const MB = 1024 * 1024;
+const MAX_INJECT_LENGTH = 50_000;
+const INJECT_ENDPOINTS = new Set(['/api/v1/screenshot', '/api/v1/inspect', '/api/v1/diff']);
+
+function requestLimitProblem(endpoint, params, json) {
+  if (params && INJECT_ENDPOINTS.has(endpoint)) {
+    for (const field of ['injectJs', 'injectCss']) {
+      if (typeof params[field] === 'string' && params[field].length > MAX_INJECT_LENGTH) {
+        return `${field} is longer than ${MAX_INJECT_LENGTH} characters (${params[field].length}); PageBolt rejects it. Shorten it.`;
+      }
+    }
+  }
+  if (json === undefined) return null;
+  const limit = endpoint.startsWith('/api/v1/og-image') ? 5 * MB : 2 * MB;
+  const bytes = Buffer.byteLength(json);
+  if (bytes > limit) {
+    return `the request body is ${(bytes / MB).toFixed(1)} MB; PageBolt accepts at most ${limit / MB} MB on ${endpoint}. Pass a url instead of inline html/markdown, or shorten it.`;
+  }
+  return null;
+}
+
+function maxResponseBytes() {
+  const v = Number(process.env.PAGEBOLT_MCP_MAX_RESPONSE_MB);
+  return (Number.isFinite(v) && v > 0 ? Math.min(v, 480) : 150) * MB;
+}
+
+/**
+ * Make json()/text()/arrayBuffer() of a fetch Response read the body with a
+ * byte cap. Aborting the request still aborts the read. Objects without a
+ * readable stream (test doubles) are returned untouched.
+ */
+function capResponse(res) {
+  if (!res || !res.body || typeof res.body.getReader !== 'function') return res;
+  const limit = maxResponseBytes();
+  const tooLarge = () => {
+    const err = new Error(`PageBolt API error: the response is larger than ${limit / MB} MB (PAGEBOLT_MCP_MAX_RESPONSE_MB) and was not read.`);
+    err.noRetry = true;
+    return err;
+  };
+  let body;
+  const readAll = () => body || (body = (async () => {
+    const declared = Number(res.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > limit) {
+      try { await res.body.cancel(); } catch { /* ignore */ }
+      throw tooLarge();
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks, total);
+  })());
+  res.arrayBuffer = async () => { const b = await readAll(); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+  res.text = async () => new TextDecoder().decode(await readAll());
+  res.json = async () => JSON.parse(await res.text());
+  return res;
+}
+
+/** Strict base64 (what the API's Buffer#toString('base64') produces). */
+function isBase64(s) {
+  return typeof s === 'string' && s.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(s);
+}
+
+function decodeBase64(s) {
+  if (!isBase64(s)) throw new Error('the API returned data that is not valid base64; nothing was written');
+  return Buffer.from(s, 'base64');
 }
 
 // Bring-your-own-key ElevenLabs narration. Prefer setting ELEVENLABS_API_KEY in the MCP
@@ -321,6 +406,8 @@ async function callApi(endpoint, options = {}) {
     ...(options.headers || {}),
   };
   const body = options.body ? JSON.stringify(options.body) : undefined;
+  const limitProblem = requestLimitProblem(endpoint, options.body, body);
+  if (limitProblem) throw new Error(`PageBolt API error: ${limitProblem}`);
   const carriesElevenLabsKey = Object.keys(options.headers || {}).some((h) => h.toLowerCase() === 'x-elevenlabs-key');
   const ctx = callContext.getStore();
   const cancel = ctx && ctx.signal;
@@ -1252,7 +1339,7 @@ server.tool(
       let savedPath = null;
       try {
         const outputPath = safePath(saveTo, './output.pdf', PDF_EXTS);
-        const buffer = Buffer.from(data.data, 'base64');
+        const buffer = decodeBase64(data.data);
         writeSaveFile(outputPath, buffer, PDF_EXTS);
         savedPath = outputPath.display;
       } catch (_diskErr) {
@@ -1649,7 +1736,7 @@ server.tool(
       let savedPath = null;
       try {
         const outputPath = safePath(saveTo, `./recording.${ext}`, VIDEO_EXTS);
-        writeSaveFile(outputPath, Buffer.from(data.data, 'base64'), VIDEO_EXTS);
+        writeSaveFile(outputPath, decodeBase64(data.data), VIDEO_EXTS);
         savedPath = outputPath.display;
       } catch (_diskErr) {
         // Disk write failed (e.g. hosted/read-only FS) — data is still returned
