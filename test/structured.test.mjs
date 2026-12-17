@@ -4,13 +4,12 @@
 // and explicitly with AJV), alongside the unchanged `content`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
 import { setTestEnv, withClient, jsonResponse } from './helpers/harness.mjs';
 
 setTestEnv();
-const { runGolden, listEverything } = await import('./helpers/golden-runner.mjs');
-const golden = JSON.parse(readFileSync(new URL('./fixtures/golden-content.json', import.meta.url), 'utf8'));
+const { runGolden, listEverything, loadGoldenExpectations } = await import('./helpers/golden-runner.mjs');
+const { expected: golden } = loadGoldenExpectations();
 
 const { tools } = await listEverything();
 const ajv = new Ajv({ strict: false, allErrors: true });

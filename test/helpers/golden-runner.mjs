@@ -3,14 +3,29 @@
 // (to write the fixture) and test/golden.test.mjs (to compare against it).
 // Side-effect free: exports only.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { withClient } from './harness.mjs';
 import { SCENARIOS, runScenarioCalls } from './golden-scenarios.mjs';
 
 function normalise(value, cwd) {
-  return JSON.parse(JSON.stringify(value).split(cwd).join('<CWD>'));
+  // The untrusted-content markers carry a random per-call tag (MCP-DIST-3).
+  return JSON.parse(JSON.stringify(value).split(cwd).join('<CWD>').replace(/pbu_[0-9a-f]{24}/g, 'pbu_<TAG>'));
+}
+
+/**
+ * Expected content per scenario: the base-commit recording (never re-recorded)
+ * with the documented security changes applied on top. Each entry of
+ * golden-security-changes.json replaces one scenario and names the finding
+ * that required it; test/golden.test.mjs checks the list stays exact.
+ */
+export function loadGoldenExpectations() {
+  const base = JSON.parse(readFileSync(new URL('../fixtures/golden-content.json', import.meta.url), 'utf8'));
+  const changes = JSON.parse(readFileSync(new URL('../fixtures/golden-security-changes.json', import.meta.url), 'utf8'));
+  const expected = { ...base };
+  for (const [name, change] of Object.entries(changes.scenarios)) expected[name] = change.content;
+  return { base, changes, expected };
 }
 
 export async function runGolden({ only, full = false } = {}) {

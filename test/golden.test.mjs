@@ -11,22 +11,43 @@
 // byte-identical. Success results and every other error must match exactly.
 // The rules live in helpers/golden-compare.mjs; the self-tests below inject
 // an extra item where it is not allowed and require the comparison to fail.
+//
+// Security fixes that had to change an output are listed, one scenario per
+// entry with the finding and the reason, in
+// test/fixtures/golden-security-changes.json. For exactly those scenarios the
+// expected records come from that file instead of the base recording; the
+// same comparison rules apply (helpers/golden-compare.mjs), and the base
+// recording is never edited. Self-tests below check the allow-list is
+// scenario-specific and that an injected extra item still fails.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { setTestEnv } from './helpers/harness.mjs';
 import { compareGolden, GUIDANCE_PREFIX } from './helpers/golden-compare.mjs';
 
 setTestEnv();
-const { runGolden } = await import('./helpers/golden-runner.mjs');
-const golden = JSON.parse(readFileSync(new URL('./fixtures/golden-content.json', import.meta.url), 'utf8'));
+const { runGolden, loadGoldenExpectations } = await import('./helpers/golden-runner.mjs');
+// `golden` = the base recording (the contract the self-tests mutate);
+// `expected` = base + documented security changes (what the tree must produce).
+const { base: golden, changes, expected } = loadGoldenExpectations();
 export { GUIDANCE_PREFIX };
 
 test('golden: every base-commit tools/call content array is reproduced byte-for-byte', async () => {
   const branch = await runGolden();
-  const { calls, identical, additive } = compareGolden(golden, branch);
+  const { calls, identical, additive } = compareGolden(expected, branch);
   // Surfaced in the test output so a reviewer sees exactly what changed.
   console.log(`golden: ${calls} calls, ${identical} byte-identical, ${additive.length} with appended guidance: ${additive.join('; ')}`);
+});
+
+test('golden: every documented security change names its finding and really differs from the base recording', () => {
+  const names = Object.keys(changes.scenarios);
+  for (const name of names) {
+    const c = changes.scenarios[name];
+    assert.ok(name in golden, `${name}: not a base scenario`);
+    assert.match(c.finding, /^MCP-DIST-\d+(, MCP-DIST-\d+)*$/, `${name}: finding id`);
+    assert.ok(c.reason && c.reason.length > 20, `${name}: reason`);
+    assert.notDeepEqual(c.content, golden[name], `${name}: identical to base, drop the entry`);
+  }
+  console.log(`golden: ${names.length} documented security changes: ${names.join('; ')}`);
 });
 
 /** The golden fixture with one extra content item appended to scenario `name`, call `i`. */
@@ -70,5 +91,34 @@ test('golden self-test: guidance is allowed on documented HTTP errors only, and 
     assert.doesNotThrow(() => compareGolden(golden, withExtraItem(name, 0, guidanceFor(status))), name);
     assert.throws(() => compareGolden(golden, withExtraItem(name, 0, guidanceFor(status === 500 ? 401 : 500))), assert.AssertionError, `${name}: guidance for another status`);
     assert.throws(() => compareGolden(golden, withExtraItem(name, 0, `Note: HTTP ${status}`)), assert.AssertionError, `${name}: not a guidance item`);
+  }
+});
+
+test('golden self-test: the security allow-list is scenario-specific', () => {
+  const names = Object.keys(changes.scenarios);
+  assert.ok(names.length > 0);
+  // The base recording does NOT satisfy a changed scenario, and vice versa:
+  // a documented change only ever replaces its own scenario.
+  for (const name of names) {
+    const swapped = structuredClone(expected);
+    swapped[name] = structuredClone(golden[name]);
+    assert.throws(() => compareGolden(expected, swapped), assert.AssertionError, `${name}: base output must not pass once the change is documented`);
+  }
+  // Scenarios without an entry are compared against the base recording, untouched.
+  for (const name of Object.keys(golden)) {
+    if (!names.includes(name)) assert.deepEqual(expected[name], golden[name], `${name}: undocumented scenario must use the base recording`);
+  }
+});
+
+test('golden self-test: an extra item on a documented security-change scenario still fails', () => {
+  for (const name of Object.keys(changes.scenarios)) {
+    const i = expected[name].findIndex((r) => Array.isArray(r.content));
+    const branch = structuredClone(expected);
+    branch[name][i].content.push({ type: 'text', text: `${GUIDANCE_PREFIX}something went wrong (HTTP 500). Try again.` });
+    assert.throws(() => compareGolden(expected, branch), assert.AssertionError, name);
+    const edited = structuredClone(expected);
+    const item = edited[name][i].content.find((c) => c.type === 'text');
+    item.text += ' ';
+    assert.throws(() => compareGolden(expected, edited), assert.AssertionError, `${name}: a changed byte must fail`);
   }
 });
