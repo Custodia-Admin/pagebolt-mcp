@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Every tool name, parameter, default and `content` result is unchanged for existing callers (golden test against 1.17.1 output); all of the below is additive.
 
+The exception is the **Security** section: those fixes change some result text and refuse some inputs, as listed there (each changed golden scenario is recorded with its reason in `test/fixtures/golden-security-changes.json`).
+
+### Security
+
+Fixes from the 2026-12-17 audit of the MCP package:
+
+- **`saveTo` confinement** (MCP-DIST-1): files are written only inside the working directory after resolving symlinks, never through a symlink or hard link (`O_NOFOLLOW`, exclusive create), never into a dot-path (`.git`, `.ssh`, `.bashrc`...), Windows device names (`CON`, `NUL.pdf`) or `:` names, and only with the tool's extension (`.pdf`; `.mp4`/`.webm`/`.gif`). An existing file is replaced only if this server wrote it, it is a previous render of the same type (or empty), or `PAGEBOLT_MCP_ALLOW_OVERWRITE=1` is set. A refused path is reported as before ("not saved to disk"; the data is still embedded). Writing a fresh file is unchanged.
+- **Untrusted-content framing** (MCP-DIST-3): the BEGIN/END UNTRUSTED PAGE CONTENT markers carry a random tag per call, so page text cannot close the block early; marker look-alikes are neutralised. Screenshot metadata, `run_sequence` step errors and state trace, job errors (`record_video`, `get_job`, `list_jobs`), redirected `visual_diff` URLs and `import_agent_trace` steps are now framed too, and API error text is kept on one line. These results' text changes accordingly.
+- **Credentials only to the API origin** (MCP-DIST-2): redirects are followed only within the `PAGEBOLT_BASE_URL` origin (the API key and `X-ElevenLabs-Key` are never re-sent to another host); `record_video` downloads `file_url` only from that origin; `PAGEBOLT_BASE_URL` must be `https://` (`http://` only for localhost / 127.0.0.1 / [::1]).
+- **Size limits** (MCP-DIST-4): request bodies over the API's own limits (2 MB; 5 MB for `create_og_image`) and `injectJs` / `injectCss` over 50,000 characters are refused before sending; responses are read with a cap (`PAGEBOLT_MCP_MAX_RESPONSE_MB`, default 150) instead of being buffered whole; non-base64 `data` is never written to disk.
+- **No silent re-send of billed calls** (MCP-DIST-5): a POST is retried only when the connection was never made, or on 429/503 with `Retry-After`; never after a timeout, a dropped connection or another error status. GET keeps one retry on network errors, 429 and 5xx. `record_video` falls back from async to sync only after a 4xx refusal, not after a 5xx or network error.
+- New environment variables: `PAGEBOLT_MCP_ALLOW_OVERWRITE` (default off), `PAGEBOLT_MCP_MAX_RESPONSE_MB` (default 150).
+
 ### Added
 
 - **MCP SDK 1.32** (`registerTool` / `registerPrompt` / `registerResource`): human **titles** on every tool, prompt and the API-docs resource; `title` and `websiteUrl` in the server info.

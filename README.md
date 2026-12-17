@@ -259,7 +259,7 @@ Record a professional demo video of a multi-step browser automation sequence wit
 - `blockBanners` — hide cookie consent popups (use on almost every recording)
 - `async` — render via an async job and poll to completion. Long recordings are enqueued (`202 { job_id }`) and this tool waits for the result, so they don't hit MCP client / API request timeouts. The async result is a **private hosted video URL** (its bytes can't be pulled back via the API key). Set `false` to force a single blocking synchronous request that returns the video **inline** (base64 embedded + saved to `saveTo`). **Default: `true`, except when you pass `saveTo`** (then the synchronous path is used so the file is actually produced on disk). Falls back to sync automatically if async is unavailable. **Quota is charged only on success; max 5 pending jobs per account.**
 - `pollTimeoutMs` — max time to wait for an async job (default: 240000 ≈ 4 min). If the render is still running when this elapses, the `job_id` is returned so you can check it later with `get_job`.
-- `saveTo` — output file path
+- `saveTo` — output file path inside the working directory, ending in `.mp4`, `.webm` or `.gif` (no dot-directories; an existing file is replaced only if it is a previous recording, see `PAGEBOLT_MCP_ALLOW_OVERWRITE`)
 
 **Example prompts:**
 - "Record a video of logging into https://example.com with a spotlight cursor"
@@ -454,9 +454,11 @@ Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `regis
 | Environment Variable | Required | Default | Description |
 |---------------------|----------|---------|-------------|
 | `PAGEBOLT_API_KEY` | **Yes** | — | Your PageBolt API key ([get one free](https://pagebolt.dev)) |
-| `PAGEBOLT_BASE_URL` | No | `https://pagebolt.dev` | API base URL |
+| `PAGEBOLT_BASE_URL` | No | `https://pagebolt.dev` | API base URL. Must be `https://` (`http://` only for localhost / 127.0.0.1 / [::1]); the API key is sent only to this origin |
 | `ELEVENLABS_API_KEY` | No | — | The user's own ElevenLabs key for `audioGuide.provider: "elevenlabs"` and `list_elevenlabs_voices`; sent only as a header, never stored by PageBolt |
 | `PAGEBOLT_MCP_STRUCTURED` | No | `1` | `0` turns off output schemas and `structuredContent` |
+| `PAGEBOLT_MCP_ALLOW_OVERWRITE` | No | off | `1` lets `saveTo` replace any existing regular file with the right extension. By default an existing file is replaced only if it is a previous render of the same type (or this server wrote it) |
+| `PAGEBOLT_MCP_MAX_RESPONSE_MB` | No | `150` | Largest API response the server reads; bigger responses fail instead of being buffered (use the default async path for very long videos) |
 
 ---
 
