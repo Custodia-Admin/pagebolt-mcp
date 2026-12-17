@@ -159,24 +159,24 @@ test('list_elevenlabs_voices calls the backend with the header and lists voices'
   } finally { delete process.env.ELEVENLABS_API_KEY; }
 });
 
-// R2: the "4xx is final" rule is scoped to requests that carry an ElevenLabs key. Every other
-// tool keeps the pre-existing behaviour (one retry after a 4xx), which the paying customer's
-// scripts were written against.
-test('non-ElevenLabs tools keep the old retry: a 4xx answer is retried once', async () => {
+// MCP-DIST-5 (audit 2026-12-17) replaced the old blanket retry: a 4xx answer is final for
+// every tool now (a billed POST is never re-sent after an answer), not only for requests
+// that carry an ElevenLabs key. See test/security-retry.test.mjs for the full rule.
+test('non-ElevenLabs tools: a 4xx answer is not re-sent', async () => {
   await withClient(async () => jsonResponse({ error: 'Bad request' }, { status: 400 }), async (client, calls) => {
     const res = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
     assert.equal(res.isError, true);
-    assert.equal(calls.length, 2, 'take_screenshot 400 must be retried once, as before PR #6');
+    assert.equal(calls.length, 1, 'take_screenshot 400 is sent once (MCP-DIST-5)');
   });
 });
 
-test('record_video with Azure narration keeps the old retry on a 4xx', async () => {
+test('record_video with Azure narration: a 4xx answer is not re-sent', async () => {
   process.env.ELEVENLABS_API_KEY = EL_KEY; // set, but not used: provider is azure
   try {
     await withClient(async () => jsonResponse({ error: 'Bad request' }, { status: 400 }), async (client, calls) => {
       const res = await client.callTool({ name: 'record_video', arguments: { async: false, steps: [{ action: 'navigate', url: 'https://example.com', narration: 'Hi' }], audioGuide: { enabled: true, voice: 'ava' } } });
       assert.equal(res.isError, true);
-      assert.equal(calls.filter((c) => c.url.endsWith('/api/v1/video')).length, 2);
+      assert.equal(calls.filter((c) => c.url.endsWith('/api/v1/video')).length, 1);
     });
   } finally { delete process.env.ELEVENLABS_API_KEY; }
 });

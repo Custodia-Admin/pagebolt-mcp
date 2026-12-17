@@ -389,9 +389,55 @@ function sleep(ms, signal) {
 }
 
 // ─── HTTP helper (with timeout + retry) ─────────────────────────
-const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 1;
 const REQUEST_TIMEOUT_MS = 120_000;
+
+// Retry rule (audit 2026-12-17, MCP-DIST-5). Most POSTs are billed or act on a
+// third-party site (act_on_page, run_sequence, record_video, captures), and the
+// API keeps working (and charges on success) after the client goes away, so a
+// POST is re-sent only when it certainly did not run:
+//   - the connection was never established (refused, DNS failure, unreachable,
+//     connect timeout), or
+//   - the API answered 429 / 503 WITH a Retry-After header (refused before work).
+// Never after a reset mid-request, a timeout, or any other status. Idempotent
+// methods (GET, HEAD, DELETE) keep one retry on network errors, 429 and 5xx.
+const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'DELETE']);
+const NOT_SENT_ERROR_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+
+function errorCodes(err) {
+  const codes = [];
+  for (let e = err, depth = 0; e && depth < 4; e = e.cause, depth++) {
+    if (e.code) codes.push(e.code);
+    if (Array.isArray(e.errors)) for (const sub of e.errors) if (sub && sub.code) codes.push(sub.code);
+  }
+  return codes;
+}
+
+function retryAfterMs(res) {
+  const raw = res.headers.get('retry-after');
+  if (raw == null || raw === '') return null;
+  const secs = Number(raw);
+  if (Number.isFinite(secs) && secs >= 0) return secs * 1000;
+  const at = Date.parse(raw);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+}
+
+/** Delay before re-sending after HTTP `res`, or null when it must not be re-sent. */
+function statusRetryDelay(method, res, attempt) {
+  const hinted = retryAfterMs(res);
+  if (IDEMPOTENT_METHODS.has(method)) {
+    if (res.status !== 429 && res.status < 500) return null;
+    return Math.min(hinted > 0 ? hinted : 1000 * (attempt + 1), 10_000);
+  }
+  if ((res.status === 429 || res.status === 503) && hinted !== null) return Math.min(hinted, 10_000);
+  return null;
+}
+
+function errorMayRetry(method, err) {
+  if (err.noRetry || err.finalClientError || typeof err.status === 'number') return false;
+  if (IDEMPOTENT_METHODS.has(method)) return true;
+  return errorCodes(err).some((c) => NOT_SENT_ERROR_CODES.has(c));
+}
 
 async function callApi(endpoint, options = {}) {
   requireApiKey();
@@ -429,10 +475,9 @@ async function callApi(endpoint, options = {}) {
         return trackResponse(res, endpoint, method);
       }
 
-      if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES) {
-        const retryAfter = parseInt(res.headers.get('retry-after'), 10);
-        const delayMs = retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1);
-        await sleep(Math.min(delayMs, 10_000), cancel);
+      const retryDelay = attempt < MAX_RETRIES ? statusRetryDelay(method, res, attempt) : null;
+      if (retryDelay !== null) {
+        await sleep(retryDelay, cancel);
         continue;
       }
 
@@ -449,11 +494,10 @@ async function callApi(endpoint, options = {}) {
         errorMsg = `HTTP ${res.status} ${res.statusText}`;
       }
       const httpErr = new Error(`PageBolt API error (${res.status}): ${errorMsg}`);
-      // Only for requests that carry a customer's ElevenLabs key: a 4xx (key refused, voice
-      // missing, credits) is final, so the key is not sent a second time and the rejected-key
-      // budget is not spent twice. Every other request keeps the existing single retry after a
-      // 4xx (unchanged behaviour for existing scripts). 5xx / network keep the retry everywhere.
+      // An HTTP error answer is never re-sent from here (the status rule above
+      // already decided). Kept for callers that check it.
       httpErr.finalClientError = carriesElevenLabsKey && res.status >= 400 && res.status < 500;
+      httpErr.retried = attempt > 0;
       // Inputs for apiErrorGuidance (never the key: only status, server fields and headers).
       httpErr.status = res.status;
       httpErr.api = errJson && typeof errJson === 'object' ? errJson : {};
@@ -467,7 +511,7 @@ async function callApi(endpoint, options = {}) {
       }
       lastError = err;
       if (ctx) ctx.lastApiError = err;
-      if (attempt < MAX_RETRIES && !err.finalClientError && !err.message.startsWith('PageBolt API error:')) {
+      if (attempt < MAX_RETRIES && errorMayRetry(method, err)) {
         await sleep(1000 * (attempt + 1), cancel);
         continue;
       }
@@ -521,10 +565,10 @@ function apiErrorGuidance(err) {
     const secs = header > 0 ? header : (Number(api.retryAfterMs) > 0 ? Math.ceil(Number(api.retryAfterMs) / 1000) : null);
     const wait = secs ? `Wait ${secs}s` : 'Wait about a minute';
     const limit = Number(api.limit) > 0 ? ` (plan limit: ${api.limit} requests/minute)` : '';
-    return `${GUIDANCE_PREFIX}rate limited (HTTP 429)${limit}; this call was already retried once. ${wait} before calling again, or upgrade for a higher limit at ${billing}.`;
+    return `${GUIDANCE_PREFIX}rate limited (HTTP 429)${limit}${err.retried ? '; this call was already retried once' : ''}. ${wait} before calling again, or upgrade for a higher limit at ${billing}.`;
   }
   if (s >= 500) {
-    return `${GUIDANCE_PREFIX}PageBolt had a server-side error (HTTP ${s}); this call was already retried once. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
+    return `${GUIDANCE_PREFIX}PageBolt had a server-side error (HTTP ${s})${err.retried ? '; this call was already retried once' : ''}. ${err.retried ? '' : 'It was not re-sent automatically, because the request may already have run on the server. '}Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
   }
   return null;
 }
@@ -1802,7 +1846,10 @@ server.tool(
       } catch (asyncErr) {
         // An ElevenLabs refusal (bad key, voice, credits) is final: retrying sync would only repeat it.
         if (/\[elevenlabs_/.test(asyncErr.message || '')) throw asyncErr;
-        // Async likely unavailable (older API / plan) — fall back to sync.
+        // Fall back to a sync render only after a definite refusal (4xx: async unavailable on
+        // this plan / API, too many pending jobs). After a 5xx, a timeout or a dropped
+        // connection the job may already be enqueued and billed, so no second render (MCP-DIST-5).
+        if (!(typeof asyncErr.status === 'number' && asyncErr.status >= 400 && asyncErr.status < 500)) throw asyncErr;
         return await recordSync();
       }
 
