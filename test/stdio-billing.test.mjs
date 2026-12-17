@@ -62,3 +62,18 @@ test('stdio: an accepted (202) enqueue whose body never completes fails with a c
     assert.deepEqual(readdirSync(work), []);
   }, { env: ENV });
 });
+
+test('stdio: an accepted (202) enqueue whose body is cut off (connection reset) fails clearly and is not resubmitted', async () => {
+  await withStdioServer((req, res) => {
+    res.writeHead(202, { 'content-type': 'application/json' });
+    res.write('{"job_id":"jo');
+    setTimeout(() => res.socket.destroy(), 50);
+  }, async (srv, stub, work) => {
+    const r = await srv.request('tools/call', { name: 'record_video', arguments: { steps: NAV } }, { timeoutMs: 8000 });
+    assert.equal(r.result.isError, true);
+    assert.deepEqual(stub.requests.map((q) => `${q.method} ${q.url}`), ['POST /api/v1/video'], 'one POST only');
+    assert.match(r.result.content[0].text, /accepted the request \(HTTP 202\)/, r.result.content[0].text);
+    assert.match(r.result.content[0].text, /not resent/);
+    assert.deepEqual(readdirSync(work), []);
+  }, { env: ENV });
+});

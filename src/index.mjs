@@ -155,9 +155,15 @@ function throwIfCancelled() {
   if (ctx && ctx.signal && ctx.signal.aborted) throw cancelledError();
 }
 
-/** The body of an accepted (2xx) non-GET answer did not arrive in time. Never resent. */
-function acceptedBodyError(status, ms) {
-  const err = new Error(`PageBolt API error: PageBolt accepted the request (HTTP ${status}) but its response body did not arrive within ${ms / 1000}s. ` +
+/**
+ * The body of an accepted (2xx) non-GET answer did not arrive in time (`ms`)
+ * or could not be read (`cause`: connection reset, invalid JSON). Never resent.
+ */
+function acceptedBodyError(status, ms, cause) {
+  const what = cause
+    ? `its response body could not be read (${cause.message || cause})`
+    : `its response body did not arrive within ${ms / 1000}s`;
+  const err = new Error(`PageBolt API error: PageBolt accepted the request (HTTP ${status}) but ${what}. ` +
     'The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again.');
   err.accepted = true;
   return err;
@@ -227,7 +233,7 @@ async function callApi(endpoint, options = {}) {
         const acceptedAbortError = () => (cancel && cancel.aborted
           ? cancelledError()
           : acceptedBodyError(res.status, acceptedMs));
-        return guardBody(res, { signal: controller.signal, release: dispose, abortError: acceptedAbortError, ctx, endpoint, method, accepted: true });
+        return guardBody(res, { signal: controller.signal, release: dispose, abortError: acceptedAbortError, ctx, endpoint, method, acceptedStatus: res.status });
       }
 
       if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES) {
@@ -287,7 +293,7 @@ async function callApi(endpoint, options = {}) {
  * the call ends, for responses whose body is never read. Inside a tool call each
  * parsed JSON body is kept (structuredContent is built from them).
  */
-function guardBody(res, { signal, release, abortError, ctx, endpoint, method, accepted = false }) {
+function guardBody(res, { signal, release, abortError, ctx, endpoint, method, acceptedStatus = null }) {
   if (ctx) ctx.releases.push(release);
   const guard = (read) => async (...args) => {
     let onAbort;
@@ -302,7 +308,12 @@ function guardBody(res, { signal, release, abortError, ctx, endpoint, method, ac
       return await Promise.race([reading, aborted]);
     } catch (err) {
       const e = signal.aborted ? abortError() : err;
-      if (accepted && e && typeof e === 'object' && !e.cancelled) e.accepted = true;
+      // Reading an accepted answer failed: mark it so that no caller resubmits
+      // the request (see record_video's sync fallback). The message is kept.
+      if (acceptedStatus && e && typeof e === 'object' && !e.cancelled) {
+        e.accepted = true;
+        e.acceptedStatus = acceptedStatus;
+      }
       throw e;
     } finally {
       if (onAbort) signal.removeEventListener('abort', onAbort);
@@ -1661,7 +1672,12 @@ server.tool(
         if (/\[elevenlabs_/.test(asyncErr.message || '')) throw asyncErr;
         // PageBolt already accepted the job (2xx) and only its response body failed:
         // a synchronous resubmission would render and charge the video twice.
-        if (asyncErr.accepted || asyncErr.cancelled) throw asyncErr;
+        if (asyncErr.cancelled) throw asyncErr;
+        if (asyncErr.accepted) {
+          throw /accepted the request/.test(asyncErr.message || '')
+            ? asyncErr
+            : acceptedBodyError(asyncErr.acceptedStatus || 202, null, asyncErr);
+        }
         // Async likely unavailable (older API / plan) — fall back to sync.
         return await recordSync();
       }
