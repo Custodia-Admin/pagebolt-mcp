@@ -183,6 +183,9 @@ async function callApi(endpoint, options = {}) {
   let lastError;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     if (cancel && cancel.aborted) throw cancelledError();
+    // Guidance describes the final attempt only: forget an earlier attempt's
+    // HTTP error (a 401 followed by a retry that times out is a timeout).
+    if (ctx) ctx.lastApiError = null;
     // The deadline and the cancellation hook stay armed until the response BODY
     // has been read (guardBody), not only until the headers arrive: a stalled
     // body times out, and a cancel during the body stops the call before
@@ -351,7 +354,7 @@ function apiErrorGuidance(err) {
     const limit = Number(api.limit) > 0 ? ` (plan limit: ${api.limit} requests/minute)` : '';
     return `${GUIDANCE_PREFIX}rate limited (HTTP 429)${limit}; this call was already retried once. ${wait} before calling again, or upgrade for a higher limit at ${billing}.`;
   }
-  if (s >= 500) {
+  if (s >= 500 && s <= 599) {
     return `${GUIDANCE_PREFIX}PageBolt had a server-side error (HTTP ${s}); this call was already retried once. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
   }
   return null;

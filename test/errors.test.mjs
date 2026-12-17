@@ -1,4 +1,4 @@
-// Actionable guidance for PageBolt HTTP errors (401/402/403/429/5xx): appended
+// Actionable guidance for PageBolt HTTP errors (401/402/403/429/500-599): appended
 // as ONE extra text item after the unchanged error text, never containing the
 // API key, and skipped where it would be wrong or redundant.
 import test from 'node:test';
@@ -85,4 +85,44 @@ test('a 4xx on the async enqueue that the sync fallback recovers from leaves no 
     assert.ok(r.content.every((c) => c.type !== 'text' || !c.text.startsWith('How to fix')));
   });
   assert.ok(n >= 2);
+});
+
+test('guidance follows the FINAL attempt only: a 401 then a retry that times out gets no 401 guidance', async () => {
+  const prev = process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS;
+  process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS = '200';
+  let n = 0;
+  try {
+    let r;
+    await withClient(async (call) => {
+      n++;
+      if (n === 1) return jsonResponse({ error: 'Invalid API key.' }, { status: 401 });
+      // The retry never answers: it ends when the request deadline aborts it.
+      return new Promise((_, reject) => call.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+    }, async (client) => {
+      r = await client.callTool({ name: 'check_usage', arguments: {} });
+    });
+    assert.equal(n, 2, 'base retries a 4xx once');
+    assert.deepEqual(r.content, [{ type: 'text', text: 'Usage check error: PageBolt API error: request timed out after 0.2s. The target site may be slow or unresponsive.' }]);
+  } finally {
+    if (prev === undefined) delete process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS; else process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS = prev;
+  }
+});
+
+test('guidance follows the FINAL attempt only: a 401 then a network error gets no 401 guidance', async () => {
+  let n = 0;
+  const r = await callWith(() => {
+    n++;
+    if (n === 1) return jsonResponse({ error: 'Invalid API key.' }, { status: 401 });
+    throw new TypeError('fetch failed');
+  });
+  assert.equal(n, 2);
+  assert.equal(r.content.length, 1, JSON.stringify(r.content));
+});
+
+test('server-error guidance is for HTTP 500-599 only', async () => {
+  const odd = await callWith(() => jsonResponse({ error: 'odd' }, { status: 600 }));
+  assert.equal(odd.content[0].text, 'Usage check error: PageBolt API error (600): odd');
+  assert.equal(odd.content.length, 1, 'no guidance for a status above 599');
+  const s599 = await callWith(() => jsonResponse({ error: 'edge' }, { status: 599 }));
+  assert.match(guidanceOf(s599), /server-side error \(HTTP 599\)/);
 });

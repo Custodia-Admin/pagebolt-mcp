@@ -33,7 +33,7 @@ export function compareGolden(golden, branch) {
       if (extra.length === 0) { identical++; return; }
       assert.equal(g.isError, true, `${where}: extra content on a SUCCESS result is not allowed`);
       const status = guidanceStatus(g);
-      assert.ok(status !== null, `${where}: extra content is allowed only on PageBolt HTTP 401/402/403/429/5xx errors without a server hint (base text: ${JSON.stringify(String(g.content[0] && g.content[0].text).slice(0, 160))})`);
+      assert.ok(status !== null, `${where}: extra content is allowed only on PageBolt HTTP 401/402/403/429/500-599 errors without a server hint (base text: ${JSON.stringify(String(g.content[0] && g.content[0].text).slice(0, 160))})`);
       assert.equal(extra.length, 1, `${where}: at most one guidance item may be appended`);
       assert.equal(extra[0].type, 'text');
       assert.ok(extra[0].text.startsWith(GUIDANCE_PREFIX), `${where}: appended item must be guidance`);
@@ -49,7 +49,7 @@ export function compareGolden(golden, branch) {
  * The HTTP status for which guidance may be appended to this BASE error
  * record, or null. Derived from the base error text only (the fixture is the
  * contract): "PageBolt API error (<status>): ..." with status 401, 402, 403,
- * 429 or 5xx, and no server hint (" Hint: ") and no ElevenLabs refusal
+ * 429 or 500-599, and no server hint (" Hint: ") and no ElevenLabs refusal
  * ("[elevenlabs_..."), mirroring apiErrorGuidance in src/index.mjs.
  */
 export function guidanceStatus(g) {
@@ -58,7 +58,7 @@ export function guidanceStatus(g) {
   const m = /PageBolt API error \((\d{3})\): /.exec(text);
   if (!m) return null;
   const status = Number(m[1]);
-  if (![401, 402, 403, 429].includes(status) && status < 500) return null;
+  if (![401, 402, 403, 429].includes(status) && !(status >= 500 && status <= 599)) return null;
   if (text.includes(' Hint: ') || text.includes('[elevenlabs_')) return null;
   return status;
 }

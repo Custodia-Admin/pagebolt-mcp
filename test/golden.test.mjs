@@ -5,7 +5,7 @@
 //
 // The single allowed difference is ADDITIVE: an error result (isError: true)
 // that came from a PageBolt HTTP error with a documented status (401, 402, 403,
-// 429 or 5xx) and no server hint may carry ONE extra trailing text item with
+// 429 or 500-599) and no server hint may carry ONE extra trailing text item with
 // fix-it guidance for that status (see apiErrorGuidance in src/index.mjs).
 // Every pre-existing item, including the error text itself, must stay
 // byte-identical. Success results and every other error must match exactly.
@@ -15,7 +15,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setTestEnv } from './helpers/harness.mjs';
-import { compareGolden, GUIDANCE_PREFIX } from './helpers/golden-compare.mjs';
+import { compareGolden, guidanceStatus, GUIDANCE_PREFIX } from './helpers/golden-compare.mjs';
 
 setTestEnv();
 const { runGolden } = await import('./helpers/golden-runner.mjs');
@@ -71,4 +71,12 @@ test('golden self-test: guidance is allowed on documented HTTP errors only, and 
     assert.throws(() => compareGolden(golden, withExtraItem(name, 0, guidanceFor(status === 500 ? 401 : 500))), assert.AssertionError, `${name}: guidance for another status`);
     assert.throws(() => compareGolden(golden, withExtraItem(name, 0, `Note: HTTP ${status}`)), assert.AssertionError, `${name}: not a guidance item`);
   }
+});
+
+test('golden self-test: the server-error class is 500-599 only', () => {
+  const rec = (status) => ({ isError: true, content: [{ type: 'text', text: `Usage check error: PageBolt API error (${status}): x` }] });
+  assert.equal(guidanceStatus(rec(500)), 500);
+  assert.equal(guidanceStatus(rec(599)), 599);
+  assert.equal(guidanceStatus(rec(600)), null);
+  assert.equal(guidanceStatus(rec(999)), null);
 });
