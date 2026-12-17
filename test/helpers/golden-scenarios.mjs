@@ -536,13 +536,14 @@ export const SCENARIOS = [
  * Run one scenario against a connected client. Returns one record per call.
  * Tool calls record { content, isError }; protocol errors record { thrown }.
  */
-export async function runScenarioCalls(scenario, client) {
+export async function runScenarioCalls(scenario, client, { full = false } = {}) {
   const out = [];
+  if (full) await client.listTools(); // lets the SDK client validate structuredContent like a real client
   for (const c of scenario.calls) {
     try {
       if (c.tool) {
         const r = await client.callTool({ name: c.tool, arguments: c.args });
-        out.push({ content: r.content, isError: r.isError === true });
+        out.push(full ? { ...r, isError: r.isError === true } : { content: r.content, isError: r.isError === true });
       } else if (c.prompt) {
         const r = await client.getPrompt({ name: c.prompt, arguments: c.args });
         out.push({ messages: r.messages });

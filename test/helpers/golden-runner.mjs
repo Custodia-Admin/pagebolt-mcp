@@ -13,7 +13,7 @@ function normalise(value, cwd) {
   return JSON.parse(JSON.stringify(value).split(cwd).join('<CWD>'));
 }
 
-export async function runGolden({ only } = {}) {
+export async function runGolden({ only, full = false } = {}) {
   const prevCwd = process.cwd();
   const work = mkdtempSync(join(tmpdir(), 'pagebolt-golden-'));
   process.chdir(work);
@@ -31,7 +31,7 @@ export async function runGolden({ only } = {}) {
       if (s.clock) Date.now = () => realNow() + offset;
       try {
         await withClient((call) => s.handler(call, state), async (client) => {
-          results[s.name] = normalise(await runScenarioCalls(s, client), cwd);
+          results[s.name] = normalise(await runScenarioCalls(s, client, { full }), cwd);
         });
       } finally {
         Date.now = realNow;
