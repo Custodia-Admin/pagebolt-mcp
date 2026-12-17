@@ -441,8 +441,9 @@ observe_page with format:"flatdomtree" returns dom_text (\`[1]<button>Sign in</b
 //   - Metering (requests charged) is NOT treated as modifying the environment;
 //     each description states the cost instead.
 //   - readOnlyHint: true = the tool only reads (capture/perception in PageBolt's
-//     disposable cloud browser, or account/job lookups). Optional click/injectJs
-//     on capture tools only shape what is captured.
+//     disposable cloud browser, or account/job lookups). An optional click /
+//     injectJs / session_id on a capture tool runs the CALLER's action on the
+//     target first; the hint describes the tool, not that caller-supplied code.
 //   - destructiveHint: true = it can overwrite or delete something: a local
 //     file (saveTo), a session, or state on the target site (form submits,
 //     clicks chosen by the caller or by the act_on_page agent).

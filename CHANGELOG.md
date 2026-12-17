@@ -5,6 +5,29 @@ All notable changes to the PageBolt MCP server are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Every tool name, parameter, default and `content` result is unchanged for existing callers (golden test against 1.17.1 output); all of the below is additive.
+
+### Added
+
+- **MCP SDK 1.32** (`registerTool` / `registerPrompt` / `registerResource`): human **titles** on every tool, prompt and the API-docs resource; `title` and `websiteUrl` in the server info.
+- **Tool annotations** on all 19 tools (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); rationale table in the README.
+- **Structured output**: an `outputSchema` and `structuredContent` on every tool, alongside the unchanged text/image content. `PAGEBOLT_MCP_STRUCTURED=0` turns it off.
+- **Progress notifications** for clients that send a `progressToken`: per-poll progress for `record_video` jobs, and a keep-alive every 5 s for any tool waiting on PageBolt.
+- **Cancellation**: a cancelled call aborts its PageBolt request and stops polling immediately (a cancelled video render still finishes server-side; there is no job-cancel endpoint yet).
+- **Fix-it guidance on API errors**: HTTP 401/402/403/429/5xx error results get one extra `How to fix: ...` text item (key setup, upgrade/top-up link, Retry-After). The original error text is unchanged and stays first.
+
+### Changed
+
+- Server instructions are about 64% shorter (13.8k → 5.0k characters): duplicated tables and parameter lists were removed; the cross-tool guidance stayed. Several tool descriptions were tightened.
+- The server reports its real version (from `package.json`) in `initialize` and in its `user-agent` (previously hardcoded `1.16.0` / `1.16.1`).
+
+### Internal
+
+- Tests: golden compatibility fixtures recorded on 1.17.1, input-schema compatibility, structured-output validation (AJV), progress/cancellation, error guidance, release-metadata agreement, schema lint, and a facts check on the shortened descriptions.
+- CI: `.github/workflows/test.yml` runs `npm ci && npm test` on Node 20 and 22 for pull requests and pushes to `main`.
+
 ## [1.17.1]
 
 ### Changed
