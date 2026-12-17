@@ -427,11 +427,12 @@ The full PageBolt API reference as a text resource. AI agents that support MCP r
 Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `registerResource`). Existing callers see the same tool names, parameters, defaults and `content` as before; everything below is additive.
 
 - **Titles** on every tool, prompt and the resource, for client UIs.
-- **Tool annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), all four set explicitly. Request metering is not counted as a change to your environment; costs are stated in the descriptions.
+- **Tool annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), all four set explicitly and conservatively: a hint only promises what holds for every call the tool accepts. Request metering is not counted as a change to your environment; costs are stated in the descriptions.
 
   | Tools | read-only | destructive | idempotent | open world | Why |
   |---|---|---|---|---|---|
-  | `take_screenshot`, `inspect_page`, `observe_page`, `visual_diff`, `create_og_image` | yes | no | yes | yes | Capture or read a page in PageBolt's disposable cloud browser. An optional `click` / `injectJs` / `session_id` you pass runs your own action on the target first; the hint describes the tool, not that code. |
+  | `take_screenshot`, `inspect_page`, `observe_page`, `visual_diff` | no | yes | no | yes | Capture or read a page, but `take_screenshot`, `inspect_page` and `visual_diff` accept your JavaScript (`injectJs`) and/or a `click` on the target first, and with `session_id` these tools (including `observe_page`) navigate a persistent session away from its current page. |
+  | `create_og_image` | yes | no | yes | yes | Renders its own template or HTML in a disposable browser (may fetch `logo` / `bgImage` URLs); no target site, cookies or session. |
   | `list_devices`, `check_usage`, `list_jobs`, `get_job`, `list_sessions` | yes | no | yes | no | Account / catalogue lookups on PageBolt only. |
   | `list_elevenlabs_voices` | yes | no | yes | yes | Reads the user's ElevenLabs account. |
   | `generate_pdf` | no | yes | yes | yes | Writes `saveTo` (default `./output.pdf`) and overwrites an existing file. |

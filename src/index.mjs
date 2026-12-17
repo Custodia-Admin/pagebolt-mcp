@@ -491,19 +491,25 @@ observe_page with format:"flatdomtree" returns dom_text (\`[1]<button>Sign in</b
 // ─── Tool metadata: titles, annotations, output schemas ─────────
 // Kept in one table so every tool's registration below is unchanged apart from
 // going through registerTool (see toolRegistrar). Annotation rationale:
-// .notes/scorecard.md and the README. Rules used:
+// .notes/scorecard.md and the README. Rules used (conservative: a hint may
+// only promise what holds for EVERY call the tool accepts):
 //   - Metering (requests charged) is NOT treated as modifying the environment;
 //     each description states the cost instead.
-//   - readOnlyHint: true = the tool only reads (capture/perception in PageBolt's
-//     disposable cloud browser, or account/job lookups). An optional click /
-//     injectJs / session_id on a capture tool runs the CALLER's action on the
-//     target first; the hint describes the tool, not that caller-supplied code.
+//   - readOnlyHint: true only for tools that cannot act on a target site or
+//     session: account/job lookups and create_og_image (renders its own
+//     template; no target site, cookies or session). take_screenshot,
+//     inspect_page and visual_diff accept caller JavaScript (injectJs) and/or
+//     clicks, and with session_id they (and observe_page) navigate a
+//     persistent session, so they are not read-only and not idempotent.
 //   - destructiveHint: true = it can overwrite or delete something: a local
-//     file (saveTo), a session, or state on the target site (form submits,
-//     clicks chosen by the caller or by the act_on_page agent).
+//     file (saveTo), a session or its current page, or state on the target
+//     site (form submits, clicks/scripts chosen by the caller or by the
+//     act_on_page agent).
 //   - openWorldHint: true = it reaches third-party sites/services.
 const ro = (openWorld) => ({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: openWorld });
 const rw = ({ destructive, idempotent, openWorld }) => ({ readOnlyHint: false, destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: openWorld });
+// Capture/perception on a target site: caller JS, clicks or session navigation possible.
+const capture = () => rw({ destructive: true, idempotent: false, openWorld: true });
 
 // Output schemas: every field optional (it appears when the API returned it),
 // every object open (.passthrough(), so new fields never break strict clients).
@@ -529,7 +535,7 @@ const idShape = () => z.union([S(), N()]);
 const TOOL_META = {
   take_screenshot: {
     title: 'Take Screenshot',
-    annotations: ro(true),
+    annotations: capture(),
     output: obj({ format: S(), mime_type: S(), size_bytes: N(), duration_ms: N(), metadata: z.record(ANY()) }),
     structured: ({ last }, args) => {
       const d = last('/api/v1/screenshot');
@@ -592,7 +598,7 @@ const TOOL_META = {
   },
   inspect_page: {
     title: 'Inspect Page Elements',
-    annotations: ro(true),
+    annotations: capture(),
     output: obj({
       untrusted_content: S(), url: S(), title: S(), metadata: obj({ description: S(), lang: S(), httpStatusCode: N() }),
       headings: arr(obj({ level: N(), text: S(), selector: S() })),
@@ -606,7 +612,7 @@ const TOOL_META = {
   },
   observe_page: {
     title: 'Observe Page (Agent View)',
-    annotations: ro(true),
+    annotations: capture(),
     output: obj({
       untrusted_content: S(), url: S(), title: S(), pageType: S(), metadata: obj({ httpStatusCode: N() }),
       actions: arr(obj({ intent: S(), elementIds: arr(S()) })),
@@ -663,7 +669,7 @@ const TOOL_META = {
   },
   visual_diff: {
     title: 'Visual Diff',
-    annotations: ro(true),
+    annotations: capture(),
     output: obj({ changed_pct: N(), changed_pixels: N(), total_pixels: N(), url_a: S(), url_b: S(), duration_ms: N() }),
     structured: ({ last }) => last('/api/v1/diff'),
   },
