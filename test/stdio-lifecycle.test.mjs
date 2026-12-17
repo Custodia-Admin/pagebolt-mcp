@@ -125,3 +125,15 @@ test('stdio: a failed hosted-video download (503, body never finishes) is closed
     assert.ok(await exitsAfterEof(srv, 3000), 'process exits after stdin EOF');
   }, { env: { PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
 });
+
+test('stdio: a hosted-video download that keeps sending data is not cut off by the deadline (it bounds inactivity)', async () => {
+  await withStdioServer(hostedVideo(async (req, res) => {
+    res.writeHead(200, { 'content-type': 'video/mp4' });
+    for (let i = 0; i < 8; i++) { res.write('CHUNK'); await sleep(100); } // 800 ms in total, never idle for 300 ms
+    res.end('END');
+  }), async (srv, stub, work) => {
+    const r = await srv.request('tools/call', ASYNC_SAVE, { timeoutMs: 6000 });
+    assert.notEqual(r.result.isError, true);
+    assert.deepEqual(readdirSync(work), ['v.mp4'], JSON.stringify(r.result.content).slice(0, 300));
+  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300', PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
+});

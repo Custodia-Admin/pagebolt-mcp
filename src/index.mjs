@@ -1715,9 +1715,12 @@ server.tool(
       let inlineData = null;
       let downloadFailed = false;
       if (wantsLocalFile && output.file_url) {
-        // Same rules as callApi: the request deadline covers the whole body,
-        // a cancel stops it, and a response that is not read (non-2xx) or not
-        // finished is closed so it cannot keep the connection or process alive.
+        // The request deadline bounds INACTIVITY here (no headers, or no new
+        // bytes, for that long), not the total time: a large video on a slow
+        // link keeps downloading as long as data flows, as on base, while a
+        // stalled download gives up. A cancel stops it, and a response that is
+        // not read (non-2xx) or not finished is closed so it cannot keep the
+        // connection or the process alive.
         const dl = new AbortController();
         const cancelSignal = callContext.getStore()?.signal;
         const onCancel = () => dl.abort();
@@ -1725,11 +1728,24 @@ server.tool(
           if (cancelSignal.aborted) dl.abort();
           else cancelSignal.addEventListener('abort', onCancel, { once: true });
         }
-        const dlTimer = setTimeout(() => dl.abort(), requestTimeoutMs());
+        const idleMs = requestTimeoutMs();
+        let dlTimer = setTimeout(() => dl.abort(), idleMs);
+        const stillActive = () => { clearTimeout(dlTimer); dlTimer = setTimeout(() => dl.abort(), idleMs); };
         try {
           const fileRes = await fetch(output.file_url, { headers: { 'x-api-key': API_KEY }, signal: dl.signal });
           if (fileRes.ok) {
-            inlineData = Buffer.from(await fileRes.arrayBuffer()).toString('base64');
+            stillActive();
+            const chunks = [];
+            if (fileRes.body) {
+              for await (const chunk of fileRes.body) {
+                chunks.push(chunk);
+                stillActive();
+              }
+            } else {
+              chunks.push(new Uint8Array(await fileRes.arrayBuffer()));
+            }
+            inlineData = Buffer.concat(chunks).toString('base64');
+            if (!inlineData) inlineData = null;
           } else {
             downloadFailed = true;
           }
