@@ -432,10 +432,10 @@ Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `regis
   | Tools | read-only | destructive | idempotent | open world | Why |
   |---|---|---|---|---|---|
   | `take_screenshot`, `inspect_page`, `observe_page`, `visual_diff` | no | yes | no | yes | Capture or read a page, but `take_screenshot`, `inspect_page` and `visual_diff` accept your JavaScript (`injectJs`) and/or a `click` on the target first, and with `session_id` these tools (including `observe_page`) navigate a persistent session away from its current page. |
-  | `create_og_image` | yes | no | yes | yes | Renders its own template or HTML in a disposable browser (may fetch `logo` / `bgImage` URLs); no target site, cookies or session. |
+  | `create_og_image` | no | yes | no | yes | Renders a template or your `html` in a disposable browser; scripts in your HTML run there and can make requests (as can `logo` / `bgImage` URLs). No target site, cookies or session. |
   | `list_devices`, `check_usage`, `list_jobs`, `get_job`, `list_sessions` | yes | no | yes | no | Account / catalogue lookups on PageBolt only. |
   | `list_elevenlabs_voices` | yes | no | yes | yes | Reads the user's ElevenLabs account. |
-  | `generate_pdf` | no | yes | yes | yes | Writes `saveTo` (default `./output.pdf`) and overwrites an existing file. |
+  | `generate_pdf` | no | yes | no | yes | Writes `saveTo` (default `./output.pdf`) and overwrites an existing file; renders your `url` or `html`, and scripts in your HTML run and can make requests. |
   | `run_sequence` | no | yes | no | yes | Clicks, fills and runs scripts on the target site (can submit forms). |
   | `record_video` | no | yes | no | yes | As `run_sequence`, plus a new hosted video per call and a local file write (overwrites). |
   | `act_on_page` | no | yes | no | yes | An agent picks the actions on the target site. |

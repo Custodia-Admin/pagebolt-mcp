@@ -40,8 +40,8 @@ for (const t of tools) {
 
 test('annotations match the documented rationale', () => {
   const by = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
-  const readOnly = ['create_og_image', 'list_devices', 'list_elevenlabs_voices', 'check_usage', 'list_jobs', 'get_job', 'list_sessions'];
-  const destructive = ['take_screenshot', 'inspect_page', 'observe_page', 'visual_diff', 'generate_pdf', 'run_sequence', 'record_video', 'act_on_page', 'destroy_session'];
+  const readOnly = ['list_devices', 'list_elevenlabs_voices', 'check_usage', 'list_jobs', 'get_job', 'list_sessions'];
+  const destructive = ['take_screenshot', 'inspect_page', 'observe_page', 'visual_diff', 'generate_pdf', 'create_og_image', 'run_sequence', 'record_video', 'act_on_page', 'destroy_session'];
   for (const n of Object.keys(by)) {
     assert.equal(by[n].readOnlyHint, readOnly.includes(n), `${n}.readOnlyHint`);
     assert.equal(by[n].destructiveHint, destructive.includes(n), `${n}.destructiveHint`);
@@ -50,9 +50,11 @@ test('annotations match the documented rationale', () => {
     assert.equal(by[n].openWorldHint, false, `${n}.openWorldHint`);
   }
   // Capture/perception tools accept caller JavaScript or clicks (take_screenshot,
-  // inspect_page, visual_diff) or navigate a persistent session (observe_page, and
-  // the others via session_id): they must not claim to be read-only or idempotent.
-  for (const n of ['take_screenshot', 'inspect_page', 'observe_page', 'visual_diff', 'record_video', 'run_sequence', 'act_on_page', 'create_session', 'export_sequence', 'import_agent_trace']) {
+  // inspect_page, visual_diff), render caller HTML with its scripts
+  // (generate_pdf, create_og_image) or navigate a persistent session
+  // (observe_page, and the others via session_id): they must not claim to be
+  // read-only or idempotent.
+  for (const n of ['take_screenshot', 'inspect_page', 'observe_page', 'visual_diff', 'generate_pdf', 'create_og_image', 'record_video', 'run_sequence', 'act_on_page', 'create_session', 'export_sequence', 'import_agent_trace']) {
     assert.equal(by[n].idempotentHint, false, `${n}.idempotentHint`);
   }
 });

@@ -531,12 +531,13 @@ observe_page with format:"flatdomtree" returns dom_text (\`[1]<button>Sign in</b
 // only promise what holds for EVERY call the tool accepts):
 //   - Metering (requests charged) is NOT treated as modifying the environment;
 //     each description states the cost instead.
-//   - readOnlyHint: true only for tools that cannot act on a target site or
-//     session: account/job lookups and create_og_image (renders its own
-//     template; no target site, cookies or session). take_screenshot,
+//   - readOnlyHint: true only for tools that cannot run caller code or act on
+//     a target site or session: account/job lookups. take_screenshot,
 //     inspect_page and visual_diff accept caller JavaScript (injectJs) and/or
-//     clicks, and with session_id they (and observe_page) navigate a
-//     persistent session, so they are not read-only and not idempotent.
+//     clicks; generate_pdf and create_og_image render caller HTML including
+//     its scripts (which can make requests); with session_id the capture
+//     tools (and observe_page) navigate a persistent session. None of them is
+//     read-only or idempotent.
 //   - destructiveHint: true = it can overwrite or delete something: a local
 //     file (saveTo), a session or its current page, or state on the target
 //     site (form submits, clicks/scripts chosen by the caller or by the
@@ -544,7 +545,7 @@ observe_page with format:"flatdomtree" returns dom_text (\`[1]<button>Sign in</b
 //   - openWorldHint: true = it reaches third-party sites/services.
 const ro = (openWorld) => ({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: openWorld });
 const rw = ({ destructive, idempotent, openWorld }) => ({ readOnlyHint: false, destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: openWorld });
-// Capture/perception on a target site: caller JS, clicks or session navigation possible.
+// Capture/perception/rendering: caller JS or HTML, clicks or session navigation possible.
 const capture = () => rw({ destructive: true, idempotent: false, openWorld: true });
 
 // Output schemas: every field optional (it appears when the API returned it),
@@ -581,7 +582,7 @@ const TOOL_META = {
   },
   generate_pdf: {
     title: 'Generate PDF',
-    annotations: rw({ destructive: true, idempotent: true, openWorld: true }),
+    annotations: capture(),
     output: obj({ saved_path: S().nullable(), size_bytes: N(), duration_ms: N() }),
     structured: ({ last, facts }) => {
       const d = last('/api/v1/pdf');
@@ -590,7 +591,7 @@ const TOOL_META = {
   },
   create_og_image: {
     title: 'Create OG / Social Card Image',
-    annotations: ro(true),
+    annotations: capture(),
     output: obj({ format: S(), mime_type: S(), size_bytes: N(), duration_ms: N() }),
     structured: ({ last }, args) => {
       const d = last('/api/v1/og-image');
