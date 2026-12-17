@@ -37,8 +37,9 @@ export async function startStubApi(handler, { firstPort = PORT_MIN } = {}) {
   server.on('connection', (s) => { open.add(s); s.on('close', () => open.delete(s)); });
   for (let port = firstPort; port <= PORT_MAX; port++) {
     const ok = await new Promise((resolve) => {
-      server.once('error', () => resolve(false));
-      server.listen(port, '127.0.0.1', () => resolve(true));
+      const onError = () => resolve(false);
+      server.once('error', onError);
+      server.listen(port, '127.0.0.1', () => { server.off('error', onError); resolve(true); });
     });
     if (ok) {
       return {
@@ -138,4 +139,38 @@ export function spawnServer({ entry = SERVER_ENTRY, env = {}, cwd } = {}) {
   };
 
   return { child, messages, send, request, waitFor, initialize, close, stderr: () => stderr, exited: () => exited };
+}
+
+/**
+ * Spawn the server (cwd: a scratch dir) against a stub API running `handler`,
+ * initialize, run `fn(srv, stub, workDir)`, then clean everything up.
+ */
+export async function withStdioServer(handler, fn, { env = {} } = {}) {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const stub = await startStubApi(handler);
+  const work = mkdtempSync(join(tmpdir(), 'pagebolt-stdio-'));
+  const srv = spawnServer({
+    cwd: work,
+    env: { PAGEBOLT_API_KEY: 'pf_test_key', PAGEBOLT_BASE_URL: stub.url, ELEVENLABS_API_KEY: '', ...env },
+  });
+  try {
+    await srv.initialize();
+    await fn(srv, stub, work);
+  } finally {
+    await srv.close();
+    await stub.close();
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function until(cond, timeoutMs = 5000) {
+  const end = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('condition not met in time');
+    await sleep(10);
+  }
 }
