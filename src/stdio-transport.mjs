@@ -192,12 +192,23 @@ export class BoundedLineReader {
   }
 }
 
-/** MCP server transport over stdin/stdout (the SDK Transport interface). */
+/**
+ * MCP server transport over stdin/stdout (the SDK Transport interface).
+ *
+ * Lifecycle: stdin EOF closes the transport (the client is gone: the SDK then
+ * aborts every in-flight request handler, so polling and downloads stop and
+ * the process can exit). An error on stdout (EPIPE: the client stopped
+ * reading) is reported via onerror and also closes the transport instead of
+ * crashing the process. close() is idempotent and settles every send() that
+ * is still waiting for 'drain'; send() after close() settles at once.
+ */
 export class PageBoltStdioTransport {
   constructor(stdin = process.stdin, stdout = process.stdout, { maxMessageBytes = MAX_MESSAGE_BYTES } = {}) {
     this._stdin = stdin;
     this._stdout = stdout;
     this._started = false;
+    this._closed = false;
+    this._waitingForDrain = new Set();
     this._reader = new BoundedLineReader(maxMessageBytes);
     this._maxMessageBytes = maxMessageBytes;
     this._ondata = (chunk) => {
@@ -215,6 +226,11 @@ export class PageBoltStdioTransport {
       }
     };
     this._onerror = (error) => { this.onerror?.(error); };
+    this._onend = () => { this.close().catch(() => {}); };
+    this._onstdouterror = (error) => {
+      this.onerror?.(error);
+      this.close().catch(() => {});
+    };
   }
 
   async start() {
@@ -224,6 +240,8 @@ export class PageBoltStdioTransport {
     this._started = true;
     this._stdin.on('data', this._ondata);
     this._stdin.on('error', this._onerror);
+    this._stdin.on('end', this._onend);
+    this._stdout.on('error', this._onstdouterror);
   }
 
   _deliver(line) {
@@ -247,18 +265,34 @@ export class PageBoltStdioTransport {
   }
 
   async close() {
+    if (this._closed) return;
+    this._closed = true;
     this._stdin.off('data', this._ondata);
     this._stdin.off('error', this._onerror);
+    this._stdin.off('end', this._onend);
     if (this._stdin.listenerCount('data') === 0) this._stdin.pause();
+    // stdout keeps an error listener: a late EPIPE must never become an
+    // uncaught 'error' event.
+    this._stdout.off('error', this._onstdouterror);
+    this._stdout.on('error', () => {});
     this._reader.clear();
+    for (const settle of this._waitingForDrain) settle();
+    this._waitingForDrain.clear();
     this.onclose?.();
   }
 
   send(message) {
     return new Promise((resolve) => {
+      if (this._closed) return resolve();
       const json = JSON.stringify(message) + '\n';
-      if (this._stdout.write(json)) resolve();
-      else this._stdout.once('drain', resolve);
+      if (this._stdout.write(json)) return resolve();
+      const settle = () => {
+        this._waitingForDrain.delete(settle);
+        this._stdout.off('drain', settle);
+        resolve();
+      };
+      this._waitingForDrain.add(settle);
+      this._stdout.once('drain', settle);
     });
   }
 }

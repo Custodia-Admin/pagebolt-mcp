@@ -100,3 +100,49 @@ test('transport: an oversized request always gets an answer (its id when recover
   assert.deepEqual(out.map((m) => [m.id, m.error && m.error.code]), [['L'.repeat(512), -32600], [9, -32600], [null, -32600], [null, -32600], [null, -32600]]);
   assert.deepEqual(got.map((m) => m.id), [1], 'the next message is still delivered');
 });
+
+test('transport lifecycle: close() settles a send that is waiting for drain', async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough({ highWaterMark: 16 }); // nobody reads it: write() returns false
+  const t = new PageBoltStdioTransport(stdin, stdout);
+  t.onerror = () => {};
+  let closed = 0;
+  t.onclose = () => { closed++; };
+  await t.start();
+  let settled = false;
+  const pending = t.send({ jsonrpc: '2.0', id: 1, result: { pad: 'x'.repeat(1000) } }).then(() => { settled = true; }, () => { settled = true; });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(settled, false, 'the write is waiting for drain');
+  await t.close();
+  await Promise.race([pending, new Promise((r) => setTimeout(r, 500))]);
+  assert.equal(settled, true, 'close() must settle the pending send');
+  await t.close();
+  assert.equal(closed, 1, 'onclose fires once');
+});
+
+test('transport lifecycle: stdin EOF closes the transport', async () => {
+  const stdin = new PassThrough();
+  const t = new PageBoltStdioTransport(stdin, new PassThrough());
+  let closed = 0;
+  t.onclose = () => { closed++; };
+  await t.start();
+  stdin.end();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(closed, 1);
+});
+
+test('transport lifecycle: an error on stdout (EPIPE) is reported and closes the transport, without throwing', async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const t = new PageBoltStdioTransport(stdin, stdout);
+  const errors = [];
+  t.onerror = (e) => errors.push(e);
+  let closed = 0;
+  t.onclose = () => { closed++; };
+  await t.start();
+  stdout.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(closed, 1);
+  assert.ok(errors.some((e) => e.code === 'EPIPE'));
+  await t.send({ jsonrpc: '2.0', id: 2, result: {} }); // after close: settles, never throws
+});
