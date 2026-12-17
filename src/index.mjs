@@ -1568,7 +1568,7 @@ server.tool(
       let downloadFailed = false;
       if (wantsLocalFile && output.file_url) {
         try {
-          const fileRes = await fetch(output.file_url, { headers: { 'x-api-key': API_KEY } });
+          const fileRes = await fetch(output.file_url, { headers: { 'x-api-key': API_KEY }, signal: callContext.getStore()?.signal });
           if (fileRes.ok) {
             inlineData = Buffer.from(await fileRes.arrayBuffer()).toString('base64');
           } else {
