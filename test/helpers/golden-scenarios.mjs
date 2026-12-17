@@ -509,6 +509,20 @@ export const SCENARIOS = [
     calls: [{ tool: 'no_such_tool', args: {} }],
     handler: () => jsonResponse({}),
   },
+  {
+    // tools/call with the `arguments` member omitted (not {}): SDK 1.26 refused
+    // it as an input-validation error on every tool, before any HTTP request.
+    // Added after the base recording; its fixture entry was recorded from
+    // 31fb519 (see scripts/probe-stdio.mjs and .notes/PROGRESS-fix1.md).
+    name: 'omitted arguments (every tool)',
+    calls: [
+      'act_on_page', 'check_usage', 'create_og_image', 'create_session', 'destroy_session',
+      'export_sequence', 'generate_pdf', 'get_job', 'import_agent_trace', 'inspect_page',
+      'list_devices', 'list_elevenlabs_voices', 'list_jobs', 'list_sessions', 'observe_page',
+      'record_video', 'run_sequence', 'take_screenshot', 'visual_diff',
+    ].map((tool) => ({ tool, omitArgs: true })),
+    handler: ({ method, url }) => { throw new Error(`no HTTP request expected, got ${method} ${url}`); },
+  },
 
   // ── prompts and resource ──────────────────────────────────────────────
   {
@@ -542,7 +556,7 @@ export async function runScenarioCalls(scenario, client, { full = false } = {}) 
   for (const c of scenario.calls) {
     try {
       if (c.tool) {
-        const r = await client.callTool({ name: c.tool, arguments: c.args });
+        const r = await client.callTool(c.omitArgs ? { name: c.tool } : { name: c.tool, arguments: c.args });
         out.push(full ? { ...r, isError: r.isError === true } : { content: r.content, isError: r.isError === true });
       } else if (c.prompt) {
         const r = await client.getPrompt({ name: c.prompt, arguments: c.args });

@@ -872,20 +872,33 @@ function createConfiguredServer() {
  * SDK >= 1.27 reformats input-validation errors ("... at steps"). Callers saw
  * SDK 1.26's text (the zod issue list as JSON) until now, so rebuild exactly
  * that message. Falls back to the SDK's own error if anything is unexpected.
+ *
+ * SDK >= 1.27 also treats an OMITTED `arguments` member as {} (1.26 validated
+ * the missing value itself and refused the call on every tool). Without this,
+ * a bare tools/call would now run tools whose inputs are all optional (e.g.
+ * POST /api/v1/sessions, POST /api/v1/og-image). Keep the 1.26 refusal: parse
+ * `undefined` against the tool's schema and report that error. An explicit {}
+ * is validated as before.
  */
 function keepLegacyValidationErrors(srv) {
   if (typeof srv.validateToolInput !== 'function') return;
   const sdkValidate = srv.validateToolInput.bind(srv);
+  const legacyError = (toolName, parsed) =>
+    new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${toolName}: ${parsed.error.message}`);
   srv.validateToolInput = async (tool, args, toolName) => {
+    const schema = tool && tool.inputSchema;
+    if (args === undefined && schema && typeof schema.safeParseAsync === 'function') {
+      const parsed = await schema.safeParseAsync(undefined);
+      if (!parsed.success && parsed.error) throw legacyError(toolName, parsed);
+    }
     try {
       return await sdkValidate(tool, args, toolName);
     } catch (err) {
-      const schema = tool && tool.inputSchema;
       if (!(err instanceof McpError) || !schema || typeof schema.safeParseAsync !== 'function') throw err;
       let parsed;
       try { parsed = await schema.safeParseAsync(args ?? {}); } catch { throw err; }
       if (parsed.success || !parsed.error) throw err;
-      throw new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${toolName}: ${parsed.error.message}`);
+      throw legacyError(toolName, parsed);
     }
   };
 }
