@@ -6,7 +6,7 @@
 // here, against behaviour recorded from base commit 31fb519 (SDK 1.26.0).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnServer, startStubApi } from './helpers/stdio-client.mjs';
@@ -55,4 +55,60 @@ test('stdio: tools/call with `arguments` omitted returns the base (SDK 1.26) val
     assert.notEqual(r.result.isError, true);
     assert.deepEqual(stub.requests.slice(before).map((q) => `${q.method} ${q.url}`), ['GET /api/v1/jobs']);
   });
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (cond, timeoutMs = 5000) => {
+  const end = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('condition not met in time');
+    await sleep(10);
+  }
+};
+
+/** Stub that sends the headers and the first half of a JSON body, then waits for `gate`. */
+function stalledBody(body, gate) {
+  return (req, res) => {
+    const json = JSON.stringify(body);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.write(json.slice(0, 10));
+    gate.then(() => res.end(json.slice(10)));
+  };
+}
+
+for (const [label, args, file] of [
+  ['generate_pdf', { name: 'generate_pdf', arguments: { url: 'https://example.com', saveTo: 'out.pdf' } }, 'out.pdf'],
+  ['record_video (sync, saveTo)', { name: 'record_video', arguments: { steps: [{ action: 'navigate', url: 'https://example.com' }], saveTo: 'rec.mp4' } }, 'rec.mp4'],
+]) {
+  test(`stdio: cancelling ${label} while the HTTP body is still arriving writes no file and sends nothing more`, async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const payload = { data: Buffer.from('%PDF-1.4 fake').toString('base64'), format: 'mp4', size_bytes: 13, duration_ms: 5 };
+    await withStdioServer(stalledBody(payload, gate), async (srv, stub, work) => {
+      await srv.send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { ...args, _meta: { progressToken: 'p7' } } });
+      await until(() => stub.requests.length === 1);
+      await sleep(100); // headers and half the body are in
+      await srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7, reason: 'user pressed stop' } });
+      await sleep(50);
+      const seen = srv.messages.length;
+      release();
+      await sleep(400); // the body finishes after the cancel; several heartbeat intervals
+      assert.equal(existsSync(join(work, file)), false, `${file} must not be written after cancellation`);
+      assert.deepEqual(srv.messages.slice(seen), [], 'no response or progress after cancellation');
+      assert.equal(stub.requests.length, 1);
+      assert.ok((await srv.request('ping', {})).result, 'server still answers');
+    }, { env: { PAGEBOLT_MCP_PROGRESS_INTERVAL_MS: '50' } });
+  });
+}
+
+test('stdio: the request deadline covers a stalled HTTP body (MCP-DIST-6)', async () => {
+  const never = new Promise(() => {});
+  await withStdioServer(stalledBody({ plan: 'starter', usage: { current: 1, limit: 2, remaining: 1 } }, never), async (srv, stub) => {
+    const started = Date.now();
+    const r = await srv.request('tools/call', { name: 'check_usage', arguments: {} }, { timeoutMs: 5000 });
+    assert.equal(r.result.isError, true);
+    assert.match(r.result.content[0].text, /request timed out after 0\.3s/);
+    assert.ok(Date.now() - started < 3000);
+    assert.equal(stub.requests.length, 1);
+  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300' } });
 });

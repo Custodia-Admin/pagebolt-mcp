@@ -139,6 +139,18 @@ const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 1;
 const REQUEST_TIMEOUT_MS = 120_000;
 
+function requestTimeoutMs() {
+  // Test hook: PAGEBOLT_MCP_REQUEST_TIMEOUT_MS (clamped 10 ms - 10 min). Default 120 s.
+  const v = Number(process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS);
+  return Number.isFinite(v) && v > 0 ? Math.min(Math.max(v, 10), 600_000) : REQUEST_TIMEOUT_MS;
+}
+
+/** Throw if the client cancelled the current tool call (checked right before writing files). */
+function throwIfCancelled() {
+  const ctx = callContext.getStore();
+  if (ctx && ctx.signal && ctx.signal.aborted) throw cancelledError();
+}
+
 async function callApi(endpoint, options = {}) {
   requireApiKey();
   const url = `${BASE_URL}${endpoint}`;
@@ -153,25 +165,38 @@ async function callApi(endpoint, options = {}) {
   const carriesElevenLabsKey = Object.keys(options.headers || {}).some((h) => h.toLowerCase() === 'x-elevenlabs-key');
   const ctx = callContext.getStore();
   const cancel = ctx && ctx.signal;
+  const timeoutMs = requestTimeoutMs();
+  const timeoutError = () => new Error(`PageBolt API error: request timed out after ${timeoutMs / 1000}s. The target site may be slow or unresponsive.`);
 
   let lastError;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     if (cancel && cancel.aborted) throw cancelledError();
+    // The deadline and the cancellation hook stay armed until the response BODY
+    // has been read (guardBody), not only until the headers arrive: a stalled
+    // body times out, and a cancel during the body stops the call before
+    // anything is written. release() disarms both; it is idempotent.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    const onCancel = () => controller.abort();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onCancel = () => { clearTimeout(timer); controller.abort(); };
     if (cancel) cancel.addEventListener('abort', onCancel, { once: true });
+    const release = () => {
+      clearTimeout(timer);
+      if (cancel) cancel.removeEventListener('abort', onCancel);
+    };
+    const abortError = () => (cancel && cancel.aborted ? cancelledError() : timeoutError());
+    let handedOff = false;
 
     try {
       const res = await fetch(url, { method, headers, body, signal: controller.signal });
-      clearTimeout(timer);
 
       if (res.ok) {
         if (ctx) ctx.lastApiError = null;
-        return trackResponse(res, endpoint, method);
+        handedOff = true;
+        return guardBody(res, { signal: controller.signal, release, abortError, ctx, endpoint, method });
       }
 
       if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES) {
+        release();
         const retryAfter = parseInt(res.headers.get('retry-after'), 10);
         const delayMs = retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1);
         await sleep(Math.min(delayMs, 10_000), cancel);
@@ -181,12 +206,13 @@ async function callApi(endpoint, options = {}) {
       let errorMsg;
       let errJson = null;
       try {
-        errJson = await res.json();
+        errJson = await guardBody(res, { signal: controller.signal, release, abortError }).json();
         errorMsg = errJson.error || JSON.stringify(errJson);
         // Surface structured fields from PageBolt's clearer browser errors
         if (errJson.code) errorMsg += ` [${errJson.code}]`;
         if (errJson.hint) errorMsg += ` Hint: ${errJson.hint}`;
       } catch {
+        if (controller.signal.aborted) throw abortError();
         errorMsg = `HTTP ${res.status} ${res.statusText}`;
       }
       const httpErr = new Error(`PageBolt API error (${res.status}): ${errorMsg}`);
@@ -201,11 +227,9 @@ async function callApi(endpoint, options = {}) {
       httpErr.retryAfterHeader = res.headers.get('retry-after');
       throw httpErr;
     } catch (err) {
-      clearTimeout(timer);
+      release();
       if (cancel && cancel.aborted) throw cancelledError();
-      if (err.name === 'AbortError') {
-        throw new Error(`PageBolt API error: request timed out after ${REQUEST_TIMEOUT_MS / 1000}s. The target site may be slow or unresponsive.`);
-      }
+      if (err.name === 'AbortError' || controller.signal.aborted) throw timeoutError();
       lastError = err;
       if (ctx) ctx.lastApiError = err;
       if (attempt < MAX_RETRIES && !err.finalClientError && !err.message.startsWith('PageBolt API error:')) {
@@ -214,22 +238,52 @@ async function callApi(endpoint, options = {}) {
       }
       throw err;
     } finally {
-      if (cancel) cancel.removeEventListener('abort', onCancel);
+      if (!handedOff) release();
     }
   }
   throw lastError;
 }
 
-/** Keep each parsed JSON body of a successful call (structuredContent is built from them). */
-function trackResponse(res, endpoint, method) {
-  const ctx = callContext.getStore();
-  if (!ctx || typeof res.json !== 'function') return res;
-  const parse = res.json.bind(res);
-  res.json = async () => {
-    const data = await parse();
-    ctx.responses.push({ endpoint, method, data });
-    return data;
+/**
+ * Keep a request's deadline and cancellation armed while its body is read:
+ * json()/text()/arrayBuffer()/blob() reject with the cancel (or timeout) error
+ * as soon as the request is aborted, even when the body stalls, and release()
+ * runs once the body has been read. The tool call's context also runs it when
+ * the call ends, for responses whose body is never read. Inside a tool call each
+ * parsed JSON body is kept (structuredContent is built from them).
+ */
+function guardBody(res, { signal, release, abortError, ctx, endpoint, method }) {
+  if (ctx) ctx.releases.push(release);
+  const guard = (read) => async (...args) => {
+    let onAbort;
+    try {
+      if (signal.aborted) throw abortError();
+      const aborted = new Promise((_, reject) => {
+        onAbort = () => reject(abortError());
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      const reading = Promise.resolve().then(() => read(...args));
+      reading.catch(() => {}); // the abort may win the race; never leave it unhandled
+      return await Promise.race([reading, aborted]);
+    } catch (err) {
+      if (signal.aborted) throw abortError();
+      throw err;
+    } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+      release();
+    }
   };
+  for (const m of ['json', 'text', 'arrayBuffer', 'blob']) {
+    if (typeof res[m] === 'function') res[m] = guard(res[m].bind(res));
+  }
+  if (ctx && typeof res.json === 'function') {
+    const parse = res.json;
+    res.json = async () => {
+      const data = await parse();
+      ctx.responses.push({ endpoint, method, data });
+      return data;
+    };
+  }
   return res;
 }
 
@@ -774,6 +828,7 @@ async function runTool(name, handler, args, extra) {
     responses: [],
     facts: {},
     lastApiError: null,
+    releases: [],
   };
   return callContext.run(ctx, async () => {
     const started = Date.now();
@@ -781,6 +836,11 @@ async function runTool(name, handler, args, extra) {
       ? setInterval(() => ctx.progress.send(`${name}: working (${Math.round((Date.now() - started) / 1000)}s elapsed)`), heartbeatIntervalMs())
       : null;
     if (beat && beat.unref) beat.unref();
+    // On cancel stop the heartbeat at once (callApi's own cancel hook aborts the
+    // request and clears its deadline); when the call ends, also disarm every
+    // deadline / cancel hook still armed for a response body nobody read.
+    const stopBeat = () => { if (beat) clearInterval(beat); };
+    if (ctx.signal) ctx.signal.addEventListener('abort', stopBeat, { once: true });
     try {
       let result = await handler(args, extra);
       if (!result || !Array.isArray(result.content)) return result;
@@ -807,7 +867,9 @@ async function runTool(name, handler, args, extra) {
       }
       return result;
     } finally {
-      if (beat) clearInterval(beat);
+      stopBeat();
+      if (ctx.signal) ctx.signal.removeEventListener('abort', stopBeat);
+      for (const release of ctx.releases.splice(0)) release();
     }
   });
 }
@@ -1067,6 +1129,7 @@ server.tool(
 
       const data = await res.json();
 
+      throwIfCancelled(); // never write the file for a cancelled call
       let savedPath = null;
       try {
         const outputPath = safePath(saveTo, './output.pdf');
@@ -1458,6 +1521,7 @@ server.tool(
 
     // Best-effort save-to-disk + embedded-resource for a base64 video payload.
     const deliverInline = (data, extra = '') => {
+      throwIfCancelled(); // never write the file for a cancelled call
       let savedPath = null;
       try {
         const outputPath = safePath(saveTo, `./recording.${ext}`);
