@@ -19,8 +19,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { writeFileSync, readFileSync } from 'node:fs';
-import { resolve, relative, isAbsolute } from 'node:path';
+import {
+  readFileSync, openSync, closeSync, writeSync, readSync, fstatSync, lstatSync, ftruncateSync, realpathSync, unlinkSync,
+  constants as FS,
+} from 'node:fs';
+import { resolve, relative, isAbsolute, dirname, basename, join } from 'node:path';
+import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 // Single source of truth for the version: package.json (also read by server.json's
@@ -34,20 +38,126 @@ export const PKG_VERSION = (() => {
   }
 })();
 
+// ─── Local file output (saveTo) ─────────────────────────────────
+// A saveTo path comes from the model, which can be steered by page content, so
+// every write is confined (audit 2026-12-17, MCP-DIST-1):
+//   - inside the working directory after resolving symlinks in the parent path;
+//   - never through a symlink or a hard link at the final component (O_NOFOLLOW,
+//     exclusive create for new files, fstat of the opened fd for existing ones);
+//   - no dot-segment (.git, .ssh, .bashrc...), no Windows device name (CON,
+//     NUL.pdf...), no ':' (drive-relative / alternate data stream), only the
+//     tool's media extension (.pdf, or .mp4/.webm/.gif);
+//   - an existing file is replaced only if this process wrote it, it already
+//     holds the same media type (a previous render, or empty), or the user set
+//     PAGEBOLT_MCP_ALLOW_OVERWRITE=1 in the server environment.
+// A fresh file is created exactly as before (same printed path, mode 0o666 & ~umask).
+// Every refusal is reported as before: "not saved to disk".
+const PDF_EXTS = ['.pdf'];
+const VIDEO_EXTS = ['.mp4', '.webm', '.gif'];
+const WIN_DEVICE_NAME = /^(con|prn|aux|nul|com[0-9\u00B9\u00B2\u00B3]|lpt[0-9\u00B9\u00B2\u00B3]|conin\$|conout\$|clock\$)$/i;
+const writtenByThisServer = new Set(); // `${path}|${dev}:${ino}`
+
 /**
- * Validate that a saveTo path stays within the current working directory.
- * Prevents path traversal attacks (e.g., saveTo: "/etc/cron.d/malicious").
+ * Why `rel` (a path relative to the output root) is not an acceptable saveTo
+ * name, or null when it is. `p` is node:path or path.win32 (for tests).
  */
-function safePath(userPath, defaultName) {
-  const resolved = resolve(userPath || defaultName);
-  const rel = relative(process.cwd(), resolved);
-  if (isAbsolute(rel) || rel.startsWith('..')) {
-    throw new Error(
-      `saveTo path must be within the current working directory. ` +
-      `Got "${userPath}", which resolves outside CWD (${process.cwd()}).`
-    );
+export function checkSaveName(rel, exts, p = path) {
+  if (typeof rel !== 'string' || rel === '' || p.isAbsolute(rel)) return 'not a relative path';
+  const segments = rel.split(/[\\/]+/);
+  for (const seg of segments) {
+    if (seg === '' || seg === '.' || seg === '..') return 'traversal segment';
+    if (seg.startsWith('.')) return 'dot-file or dot-directory';
+    if (seg.includes(':')) return 'colon (drive or alternate data stream)';
+    if (/[\x00-\x1f]/.test(seg)) return 'control character';
+    if (/[. ]$/.test(seg)) return 'trailing dot or space';
+    if (WIN_DEVICE_NAME.test(seg.split('.')[0].trim())) return 'Windows device name';
   }
-  return resolved;
+  const ext = p.extname(segments[segments.length - 1]).toLowerCase();
+  if (!exts.includes(ext)) return `extension must be ${exts.join(', ')}`;
+  return null;
+}
+
+/**
+ * Resolve a saveTo path. Returns { display, target }: `display` is the path
+ * printed to the caller (unchanged from earlier versions), `target` the
+ * symlink-free path actually opened. Throws when the path is refused.
+ */
+function safePath(userPath, defaultName, exts = PDF_EXTS) {
+  const cwd = process.cwd();
+  const display = resolve(userPath || defaultName);
+  const lexRel = relative(cwd, display);
+  if (isAbsolute(lexRel) || lexRel.startsWith('..')) {
+    throw new Error(`saveTo path must be within the current working directory. Got "${userPath}".`);
+  }
+  const root = realpathSync(cwd);
+  const parentReal = realpathSync(dirname(display));
+  const target = join(parentReal, basename(display));
+  const rel = relative(root, target);
+  if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep)) {
+    throw new Error(`saveTo resolves outside the working directory through a symlink. Got "${userPath}".`);
+  }
+  const problem = checkSaveName(rel, exts);
+  if (problem) throw new Error(`saveTo refused (${problem}). Got "${userPath}".`);
+  return { display, target, parentReal };
+}
+
+function sameMediaType(head, exts) {
+  if (head.length === 0) return true; // empty file: nothing to lose
+  const ascii = (a, b) => head.subarray(a, b).toString('latin1');
+  if (exts === PDF_EXTS) return ascii(0, 5) === '%PDF-';
+  return ascii(4, 8) === 'ftyp' // MP4
+    || (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) // WebM / Matroska
+    || ascii(0, 4) === 'GIF8';
+}
+
+/** Write `buf` to a path returned by safePath, following the rules above. */
+function writeSaveFile({ target, parentReal }, buf, exts) {
+  const NOFOLLOW = FS.O_NOFOLLOW || 0;
+  const NONBLOCK = FS.O_NONBLOCK || 0;
+  let existing = null;
+  try {
+    existing = lstatSync(target);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  let fd;
+  let created = false;
+  if (existing) {
+    if (existing.isSymbolicLink() || !existing.isFile()) throw new Error('saveTo refused: not a regular file');
+    fd = openSync(target, FS.O_RDWR | NOFOLLOW | NONBLOCK);
+  } else {
+    fd = openSync(target, FS.O_WRONLY | FS.O_CREAT | FS.O_EXCL | NOFOLLOW, 0o666);
+    created = true;
+  }
+  try {
+    const st = fstatSync(fd);
+    const key = `${target}|${st.dev}:${st.ino}`;
+    if (!created) {
+      if (!st.isFile() || st.nlink > 1 || st.dev !== existing.dev || st.ino !== existing.ino) {
+        throw new Error('saveTo refused: not a single-link regular file');
+      }
+      if (!writtenByThisServer.has(key) && process.env.PAGEBOLT_MCP_ALLOW_OVERWRITE !== '1') {
+        const head = Buffer.alloc(12);
+        const n = readSync(fd, head, 0, head.length, 0);
+        if (!sameMediaType(head.subarray(0, n), exts)) {
+          throw new Error('saveTo refused: the existing file is not a previous render (set PAGEBOLT_MCP_ALLOW_OVERWRITE=1 to allow)');
+        }
+      }
+    }
+    // The parent must still be the directory that was checked (no swap in between).
+    if (realpathSync(dirname(target)) !== parentReal) throw new Error('saveTo refused: directory changed during the write');
+    if (!created) ftruncateSync(fd, 0);
+    let off = 0;
+    while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off, off);
+    writtenByThisServer.add(key);
+  } catch (err) {
+    closeSync(fd);
+    fd = null;
+    if (created) { try { unlinkSync(target); } catch { /* already gone */ } }
+    throw err;
+  } finally {
+    if (fd !== null && fd !== undefined) closeSync(fd);
+  }
 }
 
 // ─── Configuration ───────────────────────────────────────────────
@@ -1015,7 +1125,7 @@ server.tool(
 // ═══════════════════════════════════════════════════════════════════
 server.tool(
   'generate_pdf',
-  'Render a URL or HTML to PDF (paper size, margins, headers/footers, page ranges, scale). Writes it to saveTo (default ./output.pdf, must be inside the working directory, overwrites an existing file) and also embeds it in the result. Costs 1 request.',
+  'Render a URL or HTML to PDF (paper size, margins, headers/footers, page ranges, scale). Writes it to saveTo (default ./output.pdf, a .pdf inside the working directory; replaces an existing file only if it is a previous PDF render) and also embeds it in the result. Costs 1 request.',
   {
     url: z.string().url().optional().describe('URL to render as PDF (required if no html)'),
     html: z.string().optional().describe('Raw HTML to render as PDF (required if no url)'),
@@ -1056,10 +1166,10 @@ server.tool(
 
       let savedPath = null;
       try {
-        const outputPath = safePath(saveTo, './output.pdf');
+        const outputPath = safePath(saveTo, './output.pdf', PDF_EXTS);
         const buffer = Buffer.from(data.data, 'base64');
-        writeFileSync(outputPath, buffer);
-        savedPath = outputPath;
+        writeSaveFile(outputPath, buffer, PDF_EXTS);
+        savedPath = outputPath.display;
       } catch (_diskErr) {
         // Disk write failed — data still returned as embedded resource
       }
@@ -1447,9 +1557,9 @@ server.tool(
     const deliverInline = (data, extra = '') => {
       let savedPath = null;
       try {
-        const outputPath = safePath(saveTo, `./recording.${ext}`);
-        writeFileSync(outputPath, Buffer.from(data.data, 'base64'));
-        savedPath = outputPath;
+        const outputPath = safePath(saveTo, `./recording.${ext}`, VIDEO_EXTS);
+        writeSaveFile(outputPath, Buffer.from(data.data, 'base64'), VIDEO_EXTS);
+        savedPath = outputPath.display;
       } catch (_diskErr) {
         // Disk write failed (e.g. hosted/read-only FS) — data is still returned
         // as an embedded resource below, so the client still gets the video.
