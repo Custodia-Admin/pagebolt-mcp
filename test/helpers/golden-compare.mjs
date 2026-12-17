@@ -22,13 +22,15 @@ export function compareGolden(golden, branch) {
       const b = bCalls[i];
       const where = `${name} [call ${i}]`;
       if (!g.content) {
-        assert.deepEqual(b, g, `${where}: prompt/resource/protocol result changed`);
+        assert.equal(JSON.stringify(b), JSON.stringify(g), `${where}: prompt/resource/protocol result changed`);
         identical++;
         return;
       }
       assert.ok(Array.isArray(b.content), `${where}: no content array (got ${JSON.stringify(b).slice(0, 300)})`);
       assert.equal(b.isError, g.isError, `${where}: isError changed`);
-      assert.deepEqual(b.content.slice(0, g.content.length), g.content, `${where}: existing content items changed`);
+      // Serialized bytes, not deep equality: key order (and so the bytes a
+      // client reads) must not change either.
+      assert.equal(JSON.stringify(b.content.slice(0, g.content.length)), JSON.stringify(g.content), `${where}: existing content items changed`);
       const extra = b.content.slice(g.content.length);
       if (extra.length === 0) { identical++; return; }
       assert.equal(g.isError, true, `${where}: extra content on a SUCCESS result is not allowed`);

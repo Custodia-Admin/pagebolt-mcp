@@ -80,3 +80,18 @@ test('golden self-test: the server-error class is 500-599 only', () => {
   assert.equal(guidanceStatus(rec(600)), null);
   assert.equal(guidanceStatus(rec(999)), null);
 });
+
+test('golden self-test: content is compared as serialized bytes, so reordered keys fail', () => {
+  const name = 'check_usage 401 invalid key';
+  const branch = structuredClone(golden);
+  const item = branch[name][0].content[0];
+  branch[name][0].content[0] = Object.fromEntries(Object.entries(item).reverse()); // same values, other key order
+  assert.notEqual(JSON.stringify(branch[name][0].content[0]), JSON.stringify(golden[name][0].content[0]));
+  assert.throws(() => compareGolden(golden, branch), assert.AssertionError);
+  const proto = Object.keys(golden).find((k) => golden[k][0] && !golden[k][0].content && golden[k][0] && typeof golden[k][0] === 'object' && Object.keys(golden[k][0]).length > 1);
+  if (proto) {
+    const b2 = structuredClone(golden);
+    b2[proto][0] = Object.fromEntries(Object.entries(b2[proto][0]).reverse());
+    assert.throws(() => compareGolden(golden, b2), assert.AssertionError, `${proto}: reordered protocol result`);
+  }
+});
