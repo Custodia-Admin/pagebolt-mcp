@@ -8,14 +8,18 @@
 // extra trailing text item with fix-it guidance (see apiErrorGuidance in
 // src/index.mjs). Every pre-existing item, including the error text itself,
 // must stay byte-identical. Success results must match exactly.
+//
+// Security fixes that had to change an output are listed, one scenario per
+// entry with the finding and the reason, in
+// test/fixtures/golden-security-changes.json; those scenarios are compared
+// against that file instead (same rules). The base recording is never edited.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { setTestEnv } from './helpers/harness.mjs';
 
 setTestEnv();
-const { runGolden } = await import('./helpers/golden-runner.mjs');
-const golden = JSON.parse(readFileSync(new URL('./fixtures/golden-content.json', import.meta.url), 'utf8'));
+const { runGolden, loadGoldenExpectations } = await import('./helpers/golden-runner.mjs');
+const { base, changes, expected: golden } = loadGoldenExpectations();
 export const GUIDANCE_PREFIX = 'How to fix: ';
 
 test('golden: every base-commit tools/call content array is reproduced byte-for-byte', async () => {
@@ -51,4 +55,16 @@ test('golden: every base-commit tools/call content array is reproduced byte-for-
   }
   // Surfaced in the test output so a reviewer sees exactly what changed.
   console.log(`golden: ${calls} calls, ${identical} byte-identical, ${additive.length} with appended guidance: ${additive.join('; ')}`);
+});
+
+test('golden: every documented security change names its finding and really differs from the base recording', () => {
+  const names = Object.keys(changes.scenarios);
+  for (const name of names) {
+    const c = changes.scenarios[name];
+    assert.ok(name in base, `${name}: not a base scenario`);
+    assert.match(c.finding, /^MCP-DIST-\d+(, MCP-DIST-\d+)*$/, `${name}: finding id`);
+    assert.ok(c.reason && c.reason.length > 20, `${name}: reason`);
+    assert.notDeepEqual(c.content, base[name], `${name}: identical to base, drop the entry`);
+  }
+  console.log(`golden: ${names.length} documented security changes: ${names.join('; ')}`);
 });
