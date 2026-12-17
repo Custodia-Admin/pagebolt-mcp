@@ -156,13 +156,13 @@ function throwIfCancelled() {
 }
 
 /**
- * The body of an accepted (2xx) non-GET answer did not arrive in time (`ms`)
- * or could not be read (`cause`: connection reset, invalid JSON). Never resent.
+ * The body of an accepted (2xx) non-GET answer did not arrive in time (`ms`),
+ * could not be read (`cause`: connection reset, invalid JSON) or lacked what
+ * was needed (`what`). Never resent.
  */
-function acceptedBodyError(status, ms, cause) {
-  const what = cause
-    ? `its response body could not be read (${cause.message || cause})`
-    : `its response body did not arrive within ${ms / 1000}s`;
+function acceptedBodyError(status, ms, cause, what = cause
+  ? `its response body could not be read (${cause.message || cause})`
+  : `its response body did not arrive within ${ms / 1000}s`) {
   const err = new Error(`PageBolt API error: PageBolt accepted the request (HTTP ${status}) but ${what}. ` +
     'The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again.');
   err.accepted = true;
@@ -1660,12 +1660,14 @@ server.tool(
 
       // Async path: enqueue, then poll the job until it completes.
       let enqueue;
+      let enqueueStatus = 202;
       try {
         const res = await callApi('/api/v1/video', {
           method: 'POST',
           body: { ...apiParams, async: true },
           headers: byokHeaders,
         });
+        enqueueStatus = res.status || enqueueStatus;
         enqueue = await res.json();
       } catch (asyncErr) {
         // An ElevenLabs refusal (bad key, voice, credits) is final: retrying sync would only repeat it.
@@ -1689,8 +1691,10 @@ server.tool(
 
       const jobId = enqueue && (enqueue.job_id || enqueue.id);
       if (!jobId) {
-        // Unexpected shape — fall back to sync rather than failing.
-        return await recordSync();
+        // PageBolt accepted the request (2xx) but sent no job id: it may already
+        // be rendering (and charging) the video, so it is never sent again.
+        // (Base fell back to a synchronous render here: a second POST.)
+        throw acceptedBodyError(enqueueStatus, null, null, 'its answer had no job id');
       }
 
       let job;

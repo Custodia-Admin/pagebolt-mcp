@@ -77,3 +77,17 @@ test('stdio: an accepted (202) enqueue whose body is cut off (connection reset) 
     assert.deepEqual(readdirSync(work), []);
   }, { env: ENV });
 });
+
+test('stdio: an accepted (202) enqueue without a job id is not resubmitted synchronously', async () => {
+  await withStdioServer((req, res, body) => {
+    const json = JSON.parse(body);
+    res.writeHead(json.async === true ? 202 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(json.async === true ? { status: 'queued' } : { data: Buffer.from('SECOND-RENDER').toString('base64'), format: 'mp4' }));
+  }, async (srv, stub, work) => {
+    const r = await srv.request('tools/call', { name: 'record_video', arguments: { steps: NAV } }, { timeoutMs: 8000 });
+    assert.deepEqual(stub.requests.map((q) => `${q.method} ${q.url}`), ['POST /api/v1/video'], 'one POST only: a 2xx enqueue is never sent again');
+    assert.equal(r.result.isError, true);
+    assert.match(r.result.content[0].text, /accepted the request \(HTTP 202\)[\s\S]*no job id[\s\S]*not resent/);
+    assert.deepEqual(readdirSync(work), []);
+  }, { env: ENV });
+});
