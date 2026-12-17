@@ -16,7 +16,7 @@
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { PageBoltStdioTransport } from './stdio-transport.mjs';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { writeFileSync, readFileSync } from 'node:fs';
@@ -2854,7 +2854,10 @@ export function createSandboxServer() {
 
 // ─── Start ──────────────────────────────────────────────────────
 async function main() {
-  const transport = new StdioServerTransport();
+  // Not the SDK's StdioServerTransport: see src/stdio-transport.mjs (message
+  // size limit that covers every request the PageBolt API accepts, and a clean
+  // JSON-RPC error instead of a closed transport above it).
+  const transport = new PageBoltStdioTransport();
   await server.connect(transport);
 }
 

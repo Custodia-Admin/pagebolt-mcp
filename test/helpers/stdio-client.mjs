@@ -111,7 +111,9 @@ export function spawnServer({ entry = SERVER_ENTRY, env = {}, cwd } = {}) {
 
   let nextId = 1000;
   const request = async (method, params, { id = nextId++, timeoutMs = 10_000 } = {}) => {
-    await send({ jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) });
+    // Not awaiting the write: a server that stopped reading stdin never drains the
+    // pipe, and the timeout below must still fire.
+    send({ jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) });
     return waitFor((m) => m.id === id && ('result' in m || 'error' in m), timeoutMs, `response to ${method} id=${id}`);
   };
 
