@@ -81,3 +81,47 @@ test('stdio: a closed stdout (EPIPE) does not crash the server', async () => {
     assert.equal(srv.exited().code, 0, `exit code (stderr: ${err.slice(-300)})`);
   });
 });
+
+/** Stub: async enqueue + completed job whose file download answers with `download(req, res)`. */
+const hostedVideo = (download) => (req, res) => {
+  if (req.url === '/api/v1/video') {
+    res.writeHead(202, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ job_id: 'job_h', status: 'queued' }));
+  }
+  if (req.url === '/api/v1/jobs/job_h') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ id: 'job_h', status: 'completed', output: { format: 'mp4', url: 'https://pagebolt.dev/v/job_h', file_url: `http://${req.headers.host}/v/job_h/file`, duration_ms: 1000 } }));
+  }
+  return download(req, res);
+};
+const ASYNC_SAVE = { name: 'record_video', arguments: { steps: [{ action: 'navigate', url: 'https://example.com' }], async: true, saveTo: 'v.mp4' } };
+
+test('stdio: the hosted-video download is under the request deadline (stalled body -> hosted URL, no file, connection closed)', async () => {
+  await withStdioServer(hostedVideo((req, res) => {
+    res.writeHead(200, { 'content-type': 'video/mp4' });
+    res.write('FAKE'); // the rest never comes
+  }), async (srv, stub, work) => {
+    const started = Date.now();
+    const r = await srv.request('tools/call', ASYNC_SAVE, { timeoutMs: 6000 });
+    assert.notEqual(r.result.isError, true);
+    assert.match(r.result.content.map((c) => c.text || '').join('\n'), /https:\/\/pagebolt\.dev\/v\/job_h/);
+    assert.ok(Date.now() - started < 4000, 'the download gave up at the request deadline');
+    assert.deepEqual(readdirSync(work), []);
+    await sleep(100);
+    assert.deepEqual(stub.requests.filter((q) => !q.closed).map((q) => q.url), [], 'no response left connected');
+  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300', PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
+});
+
+test('stdio: a failed hosted-video download (503, body never finishes) is closed, and the process exits after stdin EOF', async () => {
+  await withStdioServer(hostedVideo((req, res) => {
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.write('{"error":"bu');
+  }), async (srv, stub, work) => {
+    const r = await srv.request('tools/call', ASYNC_SAVE, { timeoutMs: 6000 });
+    assert.notEqual(r.result.isError, true);
+    assert.deepEqual(readdirSync(work), []);
+    await sleep(100);
+    assert.deepEqual(stub.requests.filter((q) => !q.closed).map((q) => q.url), [], 'the unread 503 download must be closed');
+    assert.ok(await exitsAfterEof(srv, 3000), 'process exits after stdin EOF');
+  }, { env: { PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
+});

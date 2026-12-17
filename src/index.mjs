@@ -1715,8 +1715,19 @@ server.tool(
       let inlineData = null;
       let downloadFailed = false;
       if (wantsLocalFile && output.file_url) {
+        // Same rules as callApi: the request deadline covers the whole body,
+        // a cancel stops it, and a response that is not read (non-2xx) or not
+        // finished is closed so it cannot keep the connection or process alive.
+        const dl = new AbortController();
+        const cancelSignal = callContext.getStore()?.signal;
+        const onCancel = () => dl.abort();
+        if (cancelSignal) {
+          if (cancelSignal.aborted) dl.abort();
+          else cancelSignal.addEventListener('abort', onCancel, { once: true });
+        }
+        const dlTimer = setTimeout(() => dl.abort(), requestTimeoutMs());
         try {
-          const fileRes = await fetch(output.file_url, { headers: { 'x-api-key': API_KEY }, signal: callContext.getStore()?.signal });
+          const fileRes = await fetch(output.file_url, { headers: { 'x-api-key': API_KEY }, signal: dl.signal });
           if (fileRes.ok) {
             inlineData = Buffer.from(await fileRes.arrayBuffer()).toString('base64');
           } else {
@@ -1724,6 +1735,10 @@ server.tool(
           }
         } catch (_dlErr) {
           downloadFailed = true;
+        } finally {
+          clearTimeout(dlTimer);
+          if (cancelSignal) cancelSignal.removeEventListener('abort', onCancel);
+          if (!dl.signal.aborted) dl.abort(); // no-op once the body was read
         }
       }
 
