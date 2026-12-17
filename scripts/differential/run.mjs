@@ -2,6 +2,8 @@
 // Differential stdio harness: base 31fb519 (SDK 1.26.0) vs this tree.
 //
 //   PAGEBOLT_DIFF_BASE=/path/to/checkout-of-31fb519 npm run test:differential -- [options]
+//   (BASE_DIR works too; HEAD_DIR=/path/to/other-checkout compares that checkout
+//   instead of this tree, e.g. a stacked branch: it needs its own node_modules)
 //
 // The base checkout needs its own node_modules (SDK 1.26.0), e.g.
 //   git worktree add --detach ../pagebolt-mcp-base 31fb519
@@ -202,7 +204,9 @@ async function startStub(scn, trigger) {
     try { for await (const c of req) chunks.push(c); } catch { return; }
     const body = Buffer.concat(chunks);
     const idx = requests.length + 1;
-    requests.push({ i: idx, method: req.method, path: req.url, hash: sha(body), bytes: body.length, t: arrived - t0, at: arrived });
+    const entry = { i: idx, method: req.method, path: req.url, hash: sha(body), bytes: body.length, t: arrived - t0, at: arrived, closed: false };
+    requests.push(entry);
+    res.on('close', () => { entry.closed = true; });
     const isTarget = idx === scn.target;
     let behaviour = isTarget ? scn.behaviour : 'normal';
     // Behaviours that also shape the retry of the target request.
@@ -365,6 +369,9 @@ async function runImpl(implName, scn) {
     if (scn.mode === 'none') {
       response = await srv.waitFor(srv.isResponse(scn.id), LIMIT_MS);
       await sleepReal(150);
+      // Responses still connected after the server answered (a discarded or
+      // abandoned body nobody closed).
+      if (response) rec.openAfterAnswer = stub.requests.filter((q) => !q.closed).map((q) => `${q.method} ${q.path}`);
       rec.exitMs = await srv.eofAndWaitExit(EXIT_WAIT_MS);
     } else {
       const fired = await Promise.race([triggeredP.then(() => true), srv.waitFor(srv.isResponse(scn.id), LIMIT_MS).then(() => false)]);
@@ -375,9 +382,11 @@ async function runImpl(implName, scn) {
         rec.exitMs = await srv.eofAndWaitExit(EXIT_WAIT_MS);
       } else {
         const seenBefore = srv.messages.length;
+        rec.triggerSentAt = Date.now();
         if (scn.mode.startsWith('cancel')) {
           srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: scn.id, reason: 'diff' } });
           await sleepReal(30);
+          rec.releasedAt = Date.now();
           release();
           await sleepReal(SETTLE_MS);
           response = srv.messages.find(srv.isResponse(scn.id)) || null;
@@ -387,6 +396,7 @@ async function runImpl(implName, scn) {
           const at = Date.now();
           srv.child.stdin.end();
           await sleepReal(30);
+          rec.releasedAt = Date.now();
           release();
           await Promise.race([srv.exited, sleepReal(EXIT_WAIT_MS)]);
           rec.exitMs = srv.exitedAt() ? srv.exitedAt() - at : null;
@@ -397,6 +407,11 @@ async function runImpl(implName, scn) {
       }
     }
     rec.outcome = normaliseOutcome(response, cwd, stub.url);
+    // An answer that did not wait for the rest of the held-back response (it
+    // arrived before the stub released it, e.g. a tool that does not read the
+    // body) raced the cancel/EOF legitimately: MCP allows a response to cross
+    // a cancel. Any HTTP request or file after the trigger is still checked.
+    rec.answeredBeforeTrigger = !!(response && rec.releasedAt && response.__at <= rec.releasedAt);
     rec.requests = stub.requests.map((r) => ({ method: r.method, path: r.path.replace(stub.url, ''), hash: r.hash, t: r.t, at: r.at }));
     rec.files = listFiles(cwd);
     if (triggeredAt != null) {
@@ -421,6 +436,8 @@ const RULES = {
   CANCEL: 'HEAD honours notifications/cancelled for every request id (incl. 0 and ""): it stops at once (no further HTTP request, no file); base ignores the cancel and keeps working. HEAD requests are a prefix of base requests.',
   EOF: 'HEAD stops in-flight work at stdin EOF (no further HTTP request, no file, no response) and exits; base keeps working. HEAD requests are a prefix of base requests.',
   BODY_DEADLINE: 'MCP-DIST-6: HEAD applies the 120 s request deadline to response bodies of GETs and error answers (and 600 s to the body of an accepted 2xx POST); base waits for the body (or for undici\'s own body timeout). HEAD requests are a prefix of base requests and HEAD never resubmits an accepted POST.',
+  ACCEPTED_NO_RESUBMIT: 'Billing safety: after PageBolt accepted the async video enqueue (2xx) and its response body then failed (base: undici\'s 300 s body timeout) or carried no job id, base fell back to a synchronous render: a second POST and a second billable video. HEAD never resubmits an accepted request: one POST and a clear isError result naming the 2xx and that nothing was resent. HEAD requests are a prefix of base requests with fewer POSTs.',
+  DOWNLOAD_IDLE: 'The hosted-video download (record_video async + saveTo) gives up when no bytes arrive for the request timeout (120 s): HEAD returns the hosted URLs with the "could not be downloaded" note and writes no file; base waited for undici\'s 300 s inactivity timeout. Same requests.',
   OVERSIZE: 'HEAD answers a stdio message above its 31 MiB limit with JSON-RPC -32600 (request id, or null when unrecoverable) and sends nothing to the API; base has no limit.',
 };
 
@@ -444,9 +461,10 @@ function classify(scn, b, h) {
   if (scn.mode !== 'none' && !h.notes.includes('trigger point never reached')) {
     if (h.afterTrigger.requests) out.invariants.push(`HEAD sent ${h.afterTrigger.requests} HTTP request(s) after the ${scn.mode.split('@')[0]}`);
     if (h.afterTrigger.files.length) out.invariants.push(`HEAD wrote ${h.afterTrigger.files.join(',')} after the ${scn.mode.split('@')[0]}`);
-    if (h.outcome.kind !== 'none') out.invariants.push(`HEAD answered after the ${scn.mode.split('@')[0]}`);
+    if (h.outcome.kind !== 'none' && !h.answeredBeforeTrigger) out.invariants.push(`HEAD answered after the ${scn.mode.split('@')[0]}`);
   }
   if (h.exitMs == null) out.invariants.push('HEAD did not exit within 1.5 s of stdin EOF');
+  if (h.openAfterAnswer && h.openAfterAnswer.length) out.invariants.push(`HEAD left ${h.openAfterAnswer.length} response(s) connected after answering: ${h.openAfterAnswer.join(', ')}`);
   if (h.notes.some((n) => n.startsWith('harness error'))) out.invariants.push(h.notes.join('; '));
 
   const sameAll = sameReq && bOut === hOut && filesKey(b) === filesKey(h);
@@ -469,6 +487,16 @@ function classify(scn, b, h) {
       out.rules.push('GUIDANCE');
       return finish(out, 'DOCUMENTED');
     }
+  }
+  if (scn.mode === 'none' && prefix && posts(h) < posts(b) && h.outcome.kind === 'result' && h.outcome.isError
+    && /accepted the request \(HTTP 2\d\d\)[\s\S]*not resent/.test(JSON.stringify(h.outcome.content))) {
+    out.rules.push('ACCEPTED_NO_RESUBMIT');
+    return finish(out, 'DOCUMENTED');
+  }
+  if (scn.mode === 'none' && scn.name.startsWith('record_video[async+download] req#3') && sameReq && !h.files.length
+    && h.outcome.kind === 'result' && !h.outcome.isError && /could not be downloaded/.test(JSON.stringify(h.outcome.content))) {
+    out.rules.push('DOWNLOAD_IDLE');
+    return finish(out, 'DOCUMENTED');
   }
   if (scn.mode === 'none' && ['stalled-body', 'slow-body', 'http503-stalled-body'].includes(scn.behaviour) && prefix
     && h.outcome.kind === 'result' && h.outcome.isError
