@@ -165,6 +165,64 @@ function writeSaveFile({ target, parentReal }, buf, exts) {
 const API_KEY = process.env.PAGEBOLT_API_KEY;
 const BASE_URL = (process.env.PAGEBOLT_BASE_URL || 'https://pagebolt.dev').replace(/\/$/, '');
 
+// ─── Where credentials may go (audit 2026-12-17, MCP-DIST-2) ─────
+// The API key (and a customer's X-ElevenLabs-Key) is sent only to the origin
+// of PAGEBOLT_BASE_URL, over https (http only to a loopback host, for local
+// development). Redirects are followed by hand and only within that origin;
+// a redirect elsewhere fails the call instead of re-sending the headers.
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
+
+function isLoopbackHost(hostname) {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname);
+}
+
+/** Why BASE_URL must not receive the key, or null. */
+function baseUrlProblem() {
+  let u;
+  try { u = new URL(BASE_URL); } catch { return 'PAGEBOLT_BASE_URL is not a valid URL.'; }
+  if (u.protocol === 'https:' || (u.protocol === 'http:' && isLoopbackHost(u.hostname))) return null;
+  return `PAGEBOLT_BASE_URL must use https:// (http:// only for localhost / 127.0.0.1 / [::1]); got "${u.protocol}//${u.host}". The API key is not sent over an unencrypted or unknown scheme.`;
+}
+
+function apiOrigin() {
+  return new URL(BASE_URL).origin;
+}
+
+/**
+ * fetch() that follows redirects only within the API origin, re-sending the
+ * same headers there. 303 (and 301/302 after a POST) switch to GET without a
+ * body, as fetch does. A redirect to any other origin throws.
+ */
+async function fetchSameOrigin(url, init) {
+  const origin = apiOrigin();
+  let current = url;
+  let { method = 'GET', body } = init;
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(current, { ...init, method, body, redirect: 'manual' });
+    if (!REDIRECT_STATUSES.has(res.status)) return res;
+    const location = res.headers.get('location');
+    if (!location) return res;
+    const next = new URL(location, current);
+    try { if (res.body && typeof res.body.cancel === 'function') await res.body.cancel(); } catch { /* ignore */ }
+    if (next.origin !== origin) {
+      const err = new Error(`PageBolt API error: the API answered with a redirect to another origin (${next.origin}). The API key is only sent to ${origin}, so the redirect was not followed. Check PAGEBOLT_BASE_URL.`);
+      err.noRetry = true;
+      throw err;
+    }
+    if (hop >= MAX_REDIRECTS) {
+      const err = new Error(`PageBolt API error: too many redirects (more than ${MAX_REDIRECTS}).`);
+      err.noRetry = true;
+      throw err;
+    }
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+      method = 'GET';
+      body = undefined;
+    }
+    current = next.href;
+  }
+}
+
 // Bring-your-own-key ElevenLabs narration. Prefer setting ELEVENLABS_API_KEY in the MCP
 // server's environment: the key then travels only in the X-ElevenLabs-Key header to PageBolt
 // and never appears in the model's tool arguments or the chat transcript. PageBolt holds it in
@@ -252,6 +310,8 @@ const REQUEST_TIMEOUT_MS = 120_000;
 
 async function callApi(endpoint, options = {}) {
   requireApiKey();
+  const unsafeBase = baseUrlProblem();
+  if (unsafeBase) throw new Error(unsafeBase);
   const url = `${BASE_URL}${endpoint}`;
   const method = options.method || 'GET';
   const headers = {
@@ -274,7 +334,7 @@ async function callApi(endpoint, options = {}) {
     if (cancel) cancel.addEventListener('abort', onCancel, { once: true });
 
     try {
-      const res = await fetch(url, { method, headers, body, signal: controller.signal });
+      const res = await fetchSameOrigin(url, { method, headers, body, signal: controller.signal });
       clearTimeout(timer);
 
       if (res.ok) {
@@ -1710,7 +1770,9 @@ server.tool(
       let downloadFailed = false;
       if (wantsLocalFile && output.file_url) {
         try {
-          const fileRes = await fetch(output.file_url, { headers: { 'x-api-key': API_KEY }, signal: callContext.getStore()?.signal });
+          // The key goes only to the API origin; a file_url elsewhere is not fetched (MCP-DIST-2).
+          if (new URL(output.file_url).origin !== apiOrigin()) throw new Error('file_url is not on the API origin');
+          const fileRes = await fetchSameOrigin(output.file_url, { headers: { 'x-api-key': API_KEY }, signal: callContext.getStore()?.signal });
           if (fileRes.ok) {
             inlineData = Buffer.from(await fileRes.arrayBuffer()).toString('base64');
           } else {
