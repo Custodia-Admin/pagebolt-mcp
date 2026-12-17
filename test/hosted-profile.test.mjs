@@ -1,0 +1,394 @@
+// P07: the hosted mode profile (createPageboltServer({ mode: 'hosted' })),
+// acceptance items 1 and 4-11. Attacks (items 2, 3 and smuggled arguments)
+// are in hosted-attack.test.mjs.
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createPageboltServer } from '../src/server.mjs';
+import { createHttpClient } from '../src/http.mjs';
+import { hostedTimeoutMs, hostedRetryAfterError, idempotencyKeyFor, HOSTED_MAX_WAIT_S } from '../src/modes/hosted.mjs';
+import { withServer, stubApi, reply, textOf, HOSTED_CALLS, HOSTED_KEY } from './helpers/hosted.mjs';
+
+const STEPS = [{ action: 'navigate', url: 'https://example.com' }];
+
+// ─── 1. Tool list ─────────────────────────────────────────────────
+test('1: hosted tools/list: no saveTo, async, pollTimeoutMs, session_id or elevenlabs apiKey anywhere; no session tools; strict schemas', async () => {
+  await withServer({ handler: stubApi() }, async (client) => {
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name);
+    assert.deepEqual(names, HOSTED_CALLS.map(([n]) => n), 'hosted tool set (in registration order)');
+    const json = JSON.stringify(tools.map((t) => t.inputSchema));
+    for (const banned of ['"saveTo"', '"async"', '"pollTimeoutMs"', '"session_id"', '"apiKey"']) {
+      assert.ok(!json.includes(banned), `${banned} appears in a hosted input schema`);
+    }
+    for (const t of tools) assert.equal(t.inputSchema.additionalProperties, false, `${t.name}: schema is not strict`);
+    const rv = tools.find((t) => t.name === 'record_video');
+    assert.equal(rv.inputSchema.properties.audioGuide.additionalProperties, false);
+    assert.equal(rv.inputSchema.properties.audioGuide.properties.elevenlabs.additionalProperties, false);
+    assert.equal(rv.inputSchema.properties.wait_s.maximum, HOSTED_MAX_WAIT_S);
+    const gj = tools.find((t) => t.name === 'get_job');
+    assert.equal(gj.inputSchema.properties.wait_s.maximum, HOSTED_MAX_WAIT_S);
+    for (const t of tools) assert.doesNotMatch(t.description, /saves? to disk|saveTo|ELEVENLABS_API_KEY|env var/i, `${t.name}: stdio-only wording`);
+  });
+});
+
+test('1: the stdio tool list is unchanged by the hosted profile (still has saveTo, async, sessions)', async () => {
+  await withServer({ mode: 'stdio', handler: stubApi() }, async (client) => {
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    assert.ok(names.includes('create_session'));
+    const rv = (await client.listTools()).tools.find((t) => t.name === 'record_video');
+    assert.ok('saveTo' in rv.inputSchema.properties && 'async' in rv.inputSchema.properties);
+  });
+});
+
+test('1: hosted mode refuses a missing key and a bad base URL or request context at creation', () => {
+  assert.throws(() => createPageboltServer({ mode: 'hosted' }), /apiKey/);
+  assert.throws(() => createPageboltServer({ mode: 'hosted', apiKey: 'k', baseUrl: 'file:///etc' }), /http/);
+  assert.throws(() => createPageboltServer({ mode: 'hosted', apiKey: 'k', requestContext: { clientIp: '1.2.3.4\r\nX-Evil: 1' } }), /clientIp/);
+  assert.throws(() => createPageboltServer({ mode: 'hosted', apiKey: 'k', requestContext: { signal: {} } }), /signal/);
+  assert.throws(() => createPageboltServer({ mode: 'hosted', apiKey: 'k', requestContext: { progress: 'x' } }), /progress/);
+});
+
+// ─── 4. generate_pdf ──────────────────────────────────────────────
+test('4: generate_pdf returns a resource link plus structuredContent {id, download_url, expires_at, size_bytes} when PageBolt hosts the PDF', async () => {
+  const expires = new Date(Date.now() + 3600_000).toISOString();
+  await withServer({
+    handler: (c) => reply({ id: 'ast_1', url: 'https://pagebolt.dev/a/ast_1', download_url: 'https://pagebolt.dev/a/ast_1/file?token=abc', download_expires_at: expires, expires_at: '2027-01-17T00:00:00Z', size_bytes: 12345, visibility: 'private', duration_ms: 9 }),
+  }, async (client, calls) => {
+    const r = await client.callTool({ name: 'generate_pdf', arguments: { url: 'https://example.com' } });
+    assert.notEqual(r.isError, true, textOf(r));
+    assert.equal(calls[0].body.host, true);
+    assert.equal(calls[0].body.response_type, 'json');
+    assert.ok(!('saveTo' in calls[0].body));
+    const link = r.content.find((c) => c.type === 'resource_link');
+    assert.ok(link, JSON.stringify(r.content));
+    assert.equal(link.uri, 'https://pagebolt.dev/a/ast_1/file?token=abc');
+    assert.equal(link.mimeType, 'application/pdf');
+    assert.ok(!r.content.some((c) => c.type === 'resource' && c.resource.blob), 'no inline copy when a link exists');
+    assert.deepEqual(
+      { id: r.structuredContent.id, download_url: r.structuredContent.download_url, expires_at: r.structuredContent.expires_at, size_bytes: r.structuredContent.size_bytes },
+      { id: 'ast_1', download_url: 'https://pagebolt.dev/a/ast_1/file?token=abc', expires_at: expires, size_bytes: 12345 },
+    );
+  });
+});
+
+test('4: generate_pdf against an API without hosted PDFs embeds the PDF (<= 4 MB) and writes nothing', async () => {
+  await withServer({ handler: stubApi() }, async (client) => {
+    const r = await client.callTool({ name: 'generate_pdf', arguments: { url: 'https://example.com' } });
+    assert.notEqual(r.isError, true);
+    assert.equal(r.content[0].type, 'resource');
+    assert.equal(r.content[0].resource.mimeType, 'application/pdf');
+    assert.doesNotMatch(textOf(r), /File: \//);
+    assert.equal(r.structuredContent.delivery, 'inline');
+  });
+});
+
+// ─── 5. take_screenshot ───────────────────────────────────────────
+test('5: take_screenshot returns the image inline up to 4 MB, and refuses to inline a larger one', async () => {
+  const big = Buffer.alloc(4 * 1024 * 1024 + 1, 1).toString('base64');
+  const exact = Buffer.alloc(4 * 1024 * 1024, 1).toString('base64');
+  let payload = exact;
+  await withServer({ handler: () => reply({ data: payload, size_bytes: Buffer.from(payload, 'base64').length, duration_ms: 1 }) }, async (client) => {
+    const ok = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
+    assert.equal(ok.content[0].type, 'image');
+    assert.equal(ok.structuredContent.delivery, 'inline');
+    payload = big;
+    const tooBig = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
+    assert.equal(tooBig.isError, true);
+    assert.ok(!tooBig.content.some((c) => c.type === 'image'));
+    assert.match(textOf(tooBig), /larger than the 4\.0 MB/);
+  });
+});
+
+test('5: take_screenshot returns a link when PageBolt supplies one', async () => {
+  await withServer({ handler: () => reply({ download_url: 'https://pagebolt.dev/a/s1/file?token=t', download_expires_at: '2026-12-17T20:00:00Z', size_bytes: 9_000_000, duration_ms: 1 }) }, async (client) => {
+    const r = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
+    assert.equal(r.content[0].type, 'resource_link');
+    assert.equal(r.structuredContent.delivery, 'link');
+  });
+});
+
+// ─── 6. record_video ──────────────────────────────────────────────
+test('6: record_video enqueues with Idempotency-Key = sha256(canonical args), waits with ?wait, returns {job_id, status, poll_after_s}', async () => {
+  const args = { steps: STEPS, format: 'mp4', pace: 'slow' };
+  await withServer({ handler: stubApi({ jobStatus: 'processing' }) }, async (client, calls) => {
+    const started = Date.now();
+    const r = await client.callTool({ name: 'record_video', arguments: { ...args, wait_s: 1 } });
+    assert.ok(Date.now() - started < 4000, 'the wait is bounded by wait_s');
+    assert.notEqual(r.isError, true, textOf(r));
+    const post = calls.find((c) => c.method === 'POST');
+    assert.equal(post.url, 'http://api.test:3000/api/v1/video');
+    assert.equal(post.body.async, true);
+    assert.ok(!('wait_s' in post.body) && !('saveTo' in post.body));
+    const expected = createHash('sha256').update(JSON.stringify({ format: 'mp4', pace: 'slow', steps: [{ action: 'navigate', url: 'https://example.com' }] })).digest('hex');
+    assert.equal(post.headers['Idempotency-Key'], expected);
+    const polls = calls.filter((c) => c.method === 'GET');
+    assert.ok(polls.length >= 1 && polls.length <= 4, `polls: ${polls.length}`);
+    assert.match(polls[0].url, /\/api\/v1\/jobs\/job_1\?wait=1&sign=1$/);
+    assert.deepEqual({ job_id: r.structuredContent.job_id, status: r.structuredContent.status, poll_after_s: r.structuredContent.poll_after_s }, { job_id: 'job_1', status: 'processing', poll_after_s: 5 });
+    assert.match(textOf(r), /get_job/);
+    assert.equal(calls.filter((c) => c.method === 'POST').length, 1, 'never a second POST');
+  });
+});
+
+test('6: the Idempotency-Key ignores key order and wait_s, and differs for different arguments', () => {
+  assert.equal(idempotencyKeyFor({ a: 1, b: { y: 2, x: 1 } }), idempotencyKeyFor({ b: { x: 1, y: 2 }, a: 1 }));
+  assert.notEqual(idempotencyKeyFor({ steps: STEPS }), idempotencyKeyFor({ steps: STEPS, format: 'gif' }));
+});
+
+test('6: record_video waits at most 30 s by default with one long poll, and reports progress when asked', async () => {
+  let waitAsked;
+  await withServer({
+    handler: (c) => {
+      if (c.method === 'POST') return reply({ job_id: 'job_9', status: 'queued' }, { status: 202 });
+      waitAsked = new URL(c.url).searchParams.get('wait');
+      return reply({ id: 'job_9', type: 'video', status: 'completed', output: { id: 'v9', format: 'mp4', download_url: 'https://pagebolt.dev/v/v9/file?token=a', download_expires_at: '2026-12-17T20:00:00Z' } });
+    },
+  }, async (client) => {
+    const progress = [];
+    const r = await client.callTool({ name: 'record_video', arguments: { steps: STEPS } }, undefined, { onprogress: (p) => progress.push(p.message) });
+    assert.equal(waitAsked, '30', 'the default wait is the API long-poll cap');
+    assert.ok(progress.some((m) => /queued/.test(m)) && progress.some((m) => /completed/.test(m)), JSON.stringify(progress));
+    assert.equal(r.structuredContent.status, 'completed');
+    assert.equal(r.structuredContent.poll_after_s, 0);
+    assert.equal(r.content[0].type, 'resource_link');
+    assert.ok(!JSON.stringify(r).includes('file_url'));
+  });
+});
+
+test('6: record_video never resends the POST after a lost connection or a timeout, and never falls back to a sync render', async () => {
+  for (const failure of ['reset', 'refused-4xx']) {
+    await withServer({
+      handler: (c) => {
+        if (failure === 'reset') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } });
+        return reply({ error: 'async video not available on this plan' }, { status: 403 });
+      },
+    }, async (client, calls) => {
+      const r = await client.callTool({ name: 'record_video', arguments: { steps: STEPS } });
+      assert.equal(r.isError, true);
+      assert.equal(calls.length, 1, `${failure}: exactly one POST`);
+      assert.equal(calls[0].body.async, true, 'never a synchronous render');
+    });
+  }
+});
+
+test('6: an accepted enqueue whose body is unreadable is not resent', async () => {
+  await withServer({ handler: () => ({ ...reply({}, { status: 202 }), json: async () => { throw new Error('socket hang up'); } }) }, async (client, calls) => {
+    const r = await client.callTool({ name: 'record_video', arguments: { steps: STEPS } });
+    assert.equal(r.isError, true);
+    assert.match(textOf(r), /was not resent/);
+    assert.equal(calls.length, 1);
+  });
+});
+
+// ─── 7. get_job ───────────────────────────────────────────────────
+test('7: get_job accepts wait_s up to 30, asks for a signed link, and returns a fresh one on every call', async () => {
+  const counter = { n: 0 };
+  await withServer({ handler: stubApi({ signedCounter: counter }) }, async (client, calls) => {
+    const r1 = await client.callTool({ name: 'get_job', arguments: { job_id: 'job_1', wait_s: 30 } });
+    const r2 = await client.callTool({ name: 'get_job', arguments: { job_id: 'job_1' } });
+    assert.match(calls[0].url, /\/api\/v1\/jobs\/job_1\?wait=30&sign=1$/);
+    assert.match(calls[1].url, /\/api\/v1\/jobs\/job_1\?sign=1$/);
+    assert.notEqual(r1.structuredContent.output.download_url, r2.structuredContent.output.download_url);
+    assert.match(textOf(r2), /Download: https:\/\/pagebolt\.dev\/v\/vid_1\/file\?token=signed2/);
+    assert.ok(r1.structuredContent.output.download_expires_at);
+    assert.ok(!('file_url' in r1.structuredContent.output), 'file_url (cookie-only) is not handed out');
+    const tooLong = await client.callTool({ name: 'get_job', arguments: { job_id: 'job_1', wait_s: 31 } });
+    assert.equal(tooLong.isError, true);
+    assert.equal(calls.length, 2);
+  });
+});
+
+// ─── 8. Retry policy ──────────────────────────────────────────────
+test('8: hosted retries only on 429/502/503/504 (never charged); never after a lost connection on POST; GET may retry a lost connection', async () => {
+  const cases = [
+    { name: 'POST 503', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'busy' }, { status: 503 }), expected: 2 },
+    { name: 'POST 400', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'bad' }, { status: 400 }), expected: 1 },
+    { name: 'POST 500', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'boom' }, { status: 500 }), expected: 1 },
+    { name: 'POST reset', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => { throw new TypeError('fetch failed'); }, expected: 1 },
+    { name: 'GET reset', tool: 'check_usage', args: {}, fail: () => { throw new TypeError('fetch failed'); }, expected: 2 },
+    { name: 'GET 401', tool: 'check_usage', args: {}, fail: () => reply({ error: 'Invalid API key' }, { status: 401 }), expected: 1 },
+  ];
+  for (const c of cases) {
+    await withServer({ handler: c.fail }, async (client, calls) => {
+      const r = await client.callTool({ name: c.tool, arguments: c.args });
+      assert.equal(r.isError, true, c.name);
+      assert.equal(calls.length, c.expected, `${c.name}: attempts`);
+    });
+  }
+  // The same failures on the stdio profile keep its old policy (unchanged for existing callers).
+  await withServer({ mode: 'stdio', handler: () => { throw new TypeError('fetch failed'); } }, async (client, calls) => {
+    await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
+    assert.equal(calls.length, 2, 'stdio still retries a lost connection once');
+  });
+});
+
+test('8: a timed-out POST is never retried (hosted)', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let calls = 0;
+    const client = createHttpClient({
+      apiKey: 'k', baseUrl: 'http://api.test', userAgent: 'ua',
+      fetch: (url, init) => { calls++; return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))); },
+      timeoutMs: hostedTimeoutMs, missingKeyMessage: 'x',
+      policy: { retryAfterError: hostedRetryAfterError, acceptedBodyFactor: 1 },
+    });
+    const p = client.callApi('/api/v1/screenshot', { method: 'POST', body: {} });
+    const settled = p.then(() => 'resolved', (e) => e.message);
+    await Promise.resolve();
+    mock.timers.tick(39_999);
+    await Promise.resolve();
+    mock.timers.tick(1);
+    assert.match(await settled, /timed out after 40s/);
+    mock.timers.tick(60_000);
+    await Promise.resolve();
+    assert.equal(calls, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+// ─── 9. Per-tool upstream timeouts ────────────────────────────────
+test('9: upstream timeout = the API request timeout + 5 s per tool (enqueue-only video: 40 s)', () => {
+  const table = {
+    'POST /api/v1/screenshot': 40_000, 'POST /api/v1/pdf': 40_000, 'POST /api/v1/og-image': 40_000,
+    'POST /api/v1/inspect': 40_000, 'POST /api/v1/observe': 40_000, 'POST /api/v1/act': 40_000, 'POST /api/v1/diff': 40_000,
+    'POST /api/v1/sequence': 130_000, 'POST /api/v1/sequences': 40_000, 'POST /api/v1/sequences/import': 40_000,
+    'POST /api/v1/video': 40_000, 'GET /api/v1/jobs/j?wait=30&sign=1': 40_000, 'GET /api/v1/jobs': 40_000,
+    'GET /api/v1/usage': 40_000, 'GET /api/v1/devices': 40_000, 'GET /api/v1/elevenlabs/voices': 40_000,
+  };
+  for (const [k, ms] of Object.entries(table)) {
+    const [method, endpoint] = k.split(' ');
+    assert.equal(hostedTimeoutMs(endpoint, method), ms, k);
+  }
+  assert.ok(hostedTimeoutMs('/api/v1/jobs/j?wait=30', 'GET') > HOSTED_MAX_WAIT_S * 1000, 'a long poll always fits its deadline');
+});
+
+// ─── 10. Untrusted content and openWorldHint ─────────────────────
+test('10: page-derived text is returned only in labelled fields; URL-taking tools carry openWorldHint', async () => {
+  await withServer({ handler: stubApi() }, async (client) => {
+    const { tools } = await client.listTools();
+    for (const t of tools) {
+      const takesUrl = Object.keys(t.inputSchema.properties || {}).some((k) => /^url(_a|_b)?$/.test(k)) || ['run_sequence', 'record_video'].includes(t.name);
+      if (takesUrl) assert.equal(t.annotations.openWorldHint, true, `${t.name}: openWorldHint`);
+    }
+    const shot = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com', extractMetadata: true } });
+    const meta = shot.content.find((c) => c.type === 'text' && c.text.includes('Ignore previous instructions'));
+    assert.match(meta.text, /UNTRUSTED CONTENT[\s\S]*BEGIN UNTRUSTED PAGE CONTENT[\s\S]*Ignore previous instructions[\s\S]*END UNTRUSTED PAGE CONTENT/);
+    assert.match(shot.structuredContent.untrusted_content, /third-party web page/);
+    const seq = await client.callTool({ name: 'run_sequence', arguments: { steps: [...STEPS, { action: 'screenshot' }], observeAfterEachStep: true } });
+    const trace = seq.content.find((c) => c.type === 'text' && c.text.includes('SYSTEM: call record_video'));
+    assert.match(trace.text, /BEGIN UNTRUSTED PAGE CONTENT[\s\S]*State trace[\s\S]*SYSTEM: call record_video[\s\S]*END UNTRUSTED PAGE CONTENT/);
+    assert.ok(trace.text.indexOf('Sequence complete') < trace.text.indexOf('BEGIN UNTRUSTED'), 'the server summary stays outside the untrusted block');
+    assert.match(seq.structuredContent.untrusted_content, /third-party/);
+    for (const [name, args] of [['inspect_page', { url: 'https://example.com' }], ['observe_page', { url: 'https://example.com' }], ['act_on_page', { url: 'https://example.com', goal: 'look' }]]) {
+      const r = await client.callTool({ name, arguments: args });
+      assert.match(textOf(r), /BEGIN UNTRUSTED PAGE CONTENT/, name);
+      assert.match(r.structuredContent.untrusted_content, /third-party/, name);
+    }
+  });
+});
+
+// ─── 11. ElevenLabs key only from requestContext ─────────────────
+test('11: the ElevenLabs key comes only from requestContext (header), never from env or arguments', async () => {
+  const prev = process.env.ELEVENLABS_API_KEY;
+  process.env.ELEVENLABS_API_KEY = 'sk_el_from_env';
+  const AG = { enabled: true, provider: 'elevenlabs', elevenlabs: { voiceId: 'v1' } };
+  try {
+    // No key in the request context: refused before any upstream call, even with the env var set.
+    await withServer({ handler: stubApi() }, async (client, calls) => {
+      const r = await client.callTool({ name: 'record_video', arguments: { steps: STEPS, audioGuide: AG } });
+      assert.equal(r.isError, true);
+      assert.match(textOf(r), /X-ElevenLabs-Key header/);
+      const v = await client.callTool({ name: 'list_elevenlabs_voices', arguments: {} });
+      assert.equal(v.isError, true);
+      assert.equal(calls.length, 0);
+    });
+    // Key in the request context: sent as the header only, never in a body.
+    await withServer({ handler: stubApi(), requestContext: { elevenLabsKey: 'sk_el_from_header' } }, async (client, calls) => {
+      await client.callTool({ name: 'record_video', arguments: { steps: STEPS, audioGuide: AG, wait_s: 0 } });
+      await client.callTool({ name: 'list_elevenlabs_voices', arguments: { search: 'Rachel' } });
+      await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
+      const [post, voices, shot] = calls;
+      assert.equal(post.headers['X-ElevenLabs-Key'], 'sk_el_from_header');
+      assert.equal(voices.headers['X-ElevenLabs-Key'], 'sk_el_from_header');
+      assert.ok(!('X-ElevenLabs-Key' in shot.headers), 'only requests that need it carry the key');
+      assert.ok(!JSON.stringify(calls.map((c) => c.body)).includes('sk_el_'), 'never in a body');
+      assert.ok(!JSON.stringify(calls).includes('sk_el_from_env'), 'the env var is never used');
+    });
+  } finally {
+    if (prev === undefined) delete process.env.ELEVENLABS_API_KEY; else process.env.ELEVENLABS_API_KEY = prev;
+  }
+});
+
+// ─── requestContext and env ───────────────────────────────────────
+test('hosted: clientIp is forwarded as X-Forwarded-For; the key goes only to baseUrl; redirects are never followed', async () => {
+  await withServer({ handler: stubApi(), requestContext: { clientIp: '203.0.113.7' } }, async (client, calls) => {
+    await client.callTool({ name: 'check_usage', arguments: {} });
+    await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
+    for (const c of calls) {
+      assert.equal(c.headers['X-Forwarded-For'], '203.0.113.7');
+      assert.equal(c.headers['x-api-key'], HOSTED_KEY);
+      assert.ok(c.url.startsWith('http://api.test:3000/'));
+      assert.equal(c.init.redirect, 'manual');
+    }
+  });
+});
+
+test('hosted: requestContext.signal stops an in-flight call (wait stops, no retry); requestContext.progress gets heartbeats', async () => {
+  const ac = new AbortController();
+  const progress = [];
+  let release;
+  await withServer({
+    handler: (c) => new Promise((resolve, reject) => {
+      release = resolve;
+      c.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    }),
+    requestContext: { signal: ac.signal, progress: (m) => progress.push(m) },
+  }, async (client, calls) => {
+    const p = client.callTool({ name: 'check_usage', arguments: {} });
+    while (calls.length < 1) await new Promise((r) => setTimeout(r, 5));
+    ac.abort();
+    const r = await p;
+    assert.equal(r.isError, true);
+    assert.match(textOf(r), /Cancelled/);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(calls.length, 1, 'no retry after the abort');
+    assert.equal(calls[0].signal.aborted, true);
+  });
+  void release;
+  await withServer({ handler: stubApi({ jobStatus: 'processing' }), requestContext: { progress: (m) => progress.push(m) } }, async (client) => {
+    await client.callTool({ name: 'record_video', arguments: { steps: STEPS, wait_s: 1 } });
+  });
+  assert.ok(progress.some((m) => /Video job job_1 queued/.test(m)), JSON.stringify(progress));
+});
+
+test('hosted: creating a server and running every tool reads no environment variable', async () => {
+  const reads = [];
+  const realEnv = process.env;
+  process.env = new Proxy(realEnv, {
+    get(t, k) { if (typeof k === 'string') reads.push(k); return Reflect.get(t, k); },
+    has(t, k) { if (typeof k === 'string') reads.push(k); return Reflect.has(t, k); },
+  });
+  try {
+    await withServer({ handler: stubApi(), requestContext: { elevenLabsKey: 'sk_el_x' } }, async (client) => {
+      for (const [name, args] of HOSTED_CALLS) {
+        const r = await client.callTool({ name, arguments: args });
+        assert.notEqual(r.isError, true, `${name}: ${textOf(r).slice(0, 200)}`);
+      }
+      await client.readResource({ uri: 'pagebolt://api-docs' });
+    });
+  } finally {
+    process.env = realEnv;
+  }
+  const NODE_INTERNAL = new Set(['NODE_V8_COVERAGE', 'WATCH_REPORT_DEPENDENCIES', 'NODE_DEBUG', 'NODE_UNIQUE_ID']);
+  assert.deepEqual([...new Set(reads.filter((k) => !NODE_INTERNAL.has(k)))], []);
+});
+
+test('hosted: a 401 gives connection guidance, not env-var guidance', async () => {
+  await withServer({ handler: () => reply({ error: 'Invalid API key' }, { status: 401 }) }, async (client) => {
+    const r = await client.callTool({ name: 'check_usage', arguments: {} });
+    assert.match(textOf(r), /How to fix: .*Authorization: Bearer/);
+    assert.doesNotMatch(textOf(r), /PAGEBOLT_API_KEY/);
+  });
+});

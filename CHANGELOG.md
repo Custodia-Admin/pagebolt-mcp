@@ -17,6 +17,8 @@ Every tool name, parameter, default and `content` result is unchanged for existi
 - **Progress notifications** for clients that send a `progressToken`: per-poll progress for `record_video` jobs, and a keep-alive every 5 s for any tool waiting on PageBolt.
 - **Cancellation**: a cancelled call aborts its PageBolt request and stops polling immediately (a cancelled video render still finishes server-side; there is no job-cancel endpoint yet).
 - **Fix-it guidance on API errors**: HTTP 401/402/403/429/5xx error results get one extra `How to fix: ...` text item (key setup, upgrade/top-up link, Retry-After). The original error text is unchanged and stays first.
+- **`pagebolt-mcp/server`**: a side-effect-free factory, `createPageboltServer({ apiKey, baseUrl, mode, userAgent, fetch, requestContext })`, returning an unconnected `McpServer`. Importing it reads no environment variable and starts nothing; the API key lives in the server instance, so one process can serve several keys. The `pagebolt-mcp` CLI is now a thin wrapper around it (same behaviour).
+- **`mode: 'hosted'`** (for PageBolt's hosted MCP endpoint; the CLI never uses it): no filesystem access (no `saveTo`), hosted links instead of files, `record_video` returns a job handle after a bounded wait (≤ 30 s) with an `Idempotency-Key`, `get_job` long-polls (`wait_s` ≤ 30) and returns fresh signed links, no session tools, strict input schemas, redirects never followed, the ElevenLabs key only from the connection's `X-ElevenLabs-Key` header.
 
 ### Changed
 

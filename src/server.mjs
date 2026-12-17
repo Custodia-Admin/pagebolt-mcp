@@ -28,6 +28,7 @@ import {
   acceptedBodyError, createHttpClient, REQUEST_TIMEOUT_MS,
 } from './http.mjs';
 import { saveLocalFile } from './delivery/local.mjs';
+import { hostedProfile, hostedTimeoutMs, hostedRetryAfterError, checkHostedOptions } from './modes/hosted.mjs';
 
 // Single source of truth for the version: package.json (also read by server.json's
 // release check, see test/metadata.test.mjs). The fallback only matters for
@@ -784,9 +785,7 @@ export function createPageboltServer(options = {}) {
 
 /** Per-server configuration and the dependencies the tool handlers close over. */
 function buildConfig({ apiKey, baseUrl, mode, userAgent, fetch, requestContext }) {
-  if (mode === 'hosted') {
-    throw new TypeError('createPageboltServer: mode "hosted" is not available yet (packet P07)');
-  }
+  if (mode === 'hosted') return buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext });
   const http = createHttpClient({
     apiKey,
     baseUrl,
@@ -828,6 +827,62 @@ function buildConfig({ apiKey, baseUrl, mode, userAgent, fetch, requestContext }
     requestSignal: undefined,
     progressSink: undefined,
     adaptTool: null,
+    deps,
+  };
+}
+
+/**
+ * mode 'hosted' (src/modes/hosted.mjs): no filesystem, hosted delivery,
+ * job-handle video, pinned upstream, no process.env.
+ */
+function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext }) {
+  const rc = checkHostedOptions({ apiKey, baseUrl, requestContext });
+  // Every request of a hosted server (API calls and the api-docs resource)
+  // goes out with redirect: 'manual': nothing is ever sent to a second host.
+  const pinnedFetch = (url, init = {}) => fetch(url, { ...init, redirect: 'manual' });
+  const http = createHttpClient({
+    apiKey,
+    baseUrl,
+    userAgent,
+    fetch: pinnedFetch,
+    timeoutMs: (endpoint, method) => hostedTimeoutMs(endpoint, method),
+    missingKeyMessage: 'This hosted PageBolt MCP connection has no API key.',
+    policy: {
+      retryAfterError: hostedRetryAfterError,
+      acceptedBodyFactor: 1,
+      extraHeaders: rc.clientIp ? { 'X-Forwarded-For': rc.clientIp } : null,
+    },
+  });
+  const deps = {
+    mode: 'hosted',
+    hosted: true,
+    apiKey,
+    baseUrl,
+    fetch: pinnedFetch,
+    callApi: http.callApi,
+    // Never used by a hosted handler (record_video and get_job are replaced);
+    // present so registerTools' shared closure has every name it expects.
+    pollJob: () => { throw new Error('pollJob is not available in hosted mode'); },
+    requestTimeoutMs: () => hostedTimeoutMs('/api/v1'),
+    elevenLabsKey: () => rc.elevenLabsKey || null,
+    elevenLabsRouting: (apiParams) => elevenLabsRouting(apiParams, () => rc.elevenLabsKey || null),
+  };
+  const profile = hostedProfile({
+    callApi: http.callApi, reportProgress, noteFacts, sleep, callContext, acceptedBodyError, wrapUntrusted,
+    requestContext: rc,
+    obj, S, N, ANY, arr, UNTRUSTED_NOTICE, TOOL_META, imageMimeType, videoMimeType,
+  });
+  return {
+    mode: 'hosted',
+    hosted: true,
+    baseUrl,
+    toolMeta: profile.toolMeta,
+    instructions: profile.instructions,
+    structured: () => true,
+    heartbeatMs: () => 5_000,
+    requestSignal: rc.signal,
+    progressSink: rc.progress,
+    adaptTool: profile.adaptTool,
     deps,
   };
 }

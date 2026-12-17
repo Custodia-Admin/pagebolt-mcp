@@ -220,7 +220,7 @@ export function createHttpClient(cfg) {
           // fall back to another submission: errors reading this body carry
           // `accepted`). The body gets its own, longer deadline from now on.
           clearTimeout(timer);
-          const acceptedMs = timeoutMs * ACCEPTED_BODY_FACTOR;
+          const acceptedMs = timeoutMs * (policy ? policy.acceptedBodyFactor : ACCEPTED_BODY_FACTOR);
           timer = setTimeout(() => controller.abort(), acceptedMs);
           const acceptedAbortError = () => (cancel && cancel.aborted
             ? cancelledError()
