@@ -10,6 +10,12 @@ process.env.PAGEBOLT_MCP_NO_AUTOSTART = '1';
 process.env.PAGEBOLT_API_KEY = 'pf_test_key';
 process.env.PAGEBOLT_BASE_URL = 'https://pagebolt.dev';
 
+// record_video without saveTo writes ./recording.mp4: keep that out of the repo.
+const { mkdtempSync } = await import('node:fs');
+const { tmpdir } = await import('node:os');
+const { join } = await import('node:path');
+process.chdir(mkdtempSync(join(tmpdir(), 'pagebolt-el-')));
+
 const { createSandboxServer } = await import('../src/index.mjs');
 const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
 const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');

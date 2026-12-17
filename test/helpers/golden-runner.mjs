@@ -1,0 +1,58 @@
+// Runs the golden scenarios (golden-scenarios.mjs) in a scratch working
+// directory and returns normalised results. Used by scripts/record-golden.mjs
+// (to write the fixture) and test/golden.test.mjs (to compare against it).
+// Side-effect free: exports only.
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { withClient } from './harness.mjs';
+import { SCENARIOS, runScenarioCalls } from './golden-scenarios.mjs';
+
+function normalise(value, cwd) {
+  return JSON.parse(JSON.stringify(value).split(cwd).join('<CWD>'));
+}
+
+export async function runGolden({ only } = {}) {
+  const prevCwd = process.cwd();
+  const work = mkdtempSync(join(tmpdir(), 'pagebolt-golden-'));
+  process.chdir(work);
+  const cwd = process.cwd();
+  const results = {};
+  try {
+    for (const s of SCENARIOS) {
+      if (only && !only.includes(s.name)) continue;
+      const saved = {};
+      for (const [k, v] of Object.entries(s.env || {})) { saved[k] = process.env[k]; process.env[k] = v; }
+      if (!s.env || !('ELEVENLABS_API_KEY' in s.env)) { saved.ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY; delete process.env.ELEVENLABS_API_KEY; }
+      const realNow = Date.now;
+      let offset = 0;
+      const state = { n: 0, advance: (ms) => { offset += ms; } };
+      if (s.clock) Date.now = () => realNow() + offset;
+      try {
+        await withClient((call) => s.handler(call, state), async (client) => {
+          results[s.name] = normalise(await runScenarioCalls(s, client), cwd);
+        });
+      } finally {
+        Date.now = realNow;
+        for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      }
+    }
+  } finally {
+    process.chdir(prevCwd);
+    rmSync(work, { recursive: true, force: true });
+  }
+  return results;
+}
+
+/** tools/list, prompts/list, resources/list exactly as a client sees them. */
+export async function listEverything() {
+  let out;
+  await withClient(() => { throw new Error('no HTTP expected'); }, async (client) => {
+    const tools = (await client.listTools()).tools;
+    const prompts = (await client.listPrompts()).prompts;
+    const resources = (await client.listResources()).resources;
+    out = { tools, prompts, resources };
+  });
+  return out;
+}
