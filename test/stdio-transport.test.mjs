@@ -3,7 +3,8 @@
 // behaviour (real process) is in test/stdio.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BoundedLineReader, TopLevelIdScanner, MAX_MESSAGE_BYTES, API_MAX_TOOL_BODY_BYTES } from '../src/stdio-transport.mjs';
+import { PassThrough } from 'node:stream';
+import { BoundedLineReader, TopLevelIdScanner, PageBoltStdioTransport, MAX_MESSAGE_BYTES, API_MAX_TOOL_BODY_BYTES } from '../src/stdio-transport.mjs';
 
 const scan = (text, chunk = text.length) => {
   const s = new TopLevelIdScanner();
@@ -13,9 +14,11 @@ const scan = (text, chunk = text.length) => {
   return s.id;
 };
 
-test('limit: 3x the 5 MiB og-image body (\\u-escaped text) plus 1 MiB of envelope', () => {
+test('limit: 6x the 5 MiB og-image body (every byte as a \\uXXXX escape) plus 1 MiB of envelope', () => {
   assert.equal(API_MAX_TOOL_BODY_BYTES, 5 * 1024 * 1024);
-  assert.equal(MAX_MESSAGE_BYTES, 16 * 1024 * 1024);
+  assert.equal(MAX_MESSAGE_BYTES, 31 * 1024 * 1024);
+  // The worst case: every byte of the largest body the API accepts, sent as \u0061.
+  assert.ok(6 * API_MAX_TOOL_BODY_BYTES + 4096 <= MAX_MESSAGE_BYTES);
 });
 
 test('id scanner: finds only the top-level id, wherever it is, across any chunking', () => {
@@ -26,6 +29,12 @@ test('id scanner: finds only the top-level id, wherever it is, across any chunki
     ['{"method":"notifications/progress","params":{"id":4}}', undefined],
     ['{"id":{"x":1},"method":"m"}', undefined],
     ['{"id":null,"method":"m"}', undefined],
+    // an escaped "id" key is still the id (JSON.parse decodes it)
+    ['{"method":"m","\\u0069d":5}', 5],
+    ['{"method":"m","\\u0069\\u0064":"e"}', 'e'],
+    // long string ids (512 and 5000 characters) are recovered whole
+    [`{"method":"m","params":{},"id":"${'L'.repeat(512)}"}`, 'L'.repeat(512)],
+    [`{"id":"${'M'.repeat(5000)}","method":"m"}`, 'M'.repeat(5000)],
   ];
   for (const [text, id] of cases) {
     for (const chunk of [1, 2, 3, 7, text.length]) {
@@ -61,4 +70,33 @@ test('line reader: a line of exactly the limit is accepted', () => {
     { line: '0123456789' },
     { oversized: { id: undefined, bytes: 11 } },
   ]);
+});
+
+/** A transport on in-memory streams; returns it plus the lines written to "stdout". */
+async function memTransport(opts) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const out = [];
+  stdout.on('data', (d) => { for (const l of String(d).split('\n')) if (l) out.push(JSON.parse(l)); });
+  const t = new PageBoltStdioTransport(stdin, stdout, opts);
+  const got = [];
+  t.onmessage = (m) => got.push(m);
+  t.onerror = () => {};
+  await t.start();
+  return { t, stdin, stdout, out, got };
+}
+
+test('transport: an oversized request always gets an answer (its id when recoverable, otherwise id null); a notification never does', async () => {
+  const { stdin, out, got } = await memTransport({ maxMessageBytes: 100 });
+  const pad = 'x'.repeat(200);
+  stdin.write(`{"jsonrpc":"2.0","method":"tools/call","params":{"h":"${pad}"},"id":"${'L'.repeat(512)}"}\n`);
+  stdin.write(`{"jsonrpc":"2.0","method":"tools/call","params":{"h":"${pad}"},"\\u0069d":9}\n`);
+  stdin.write(`{"jsonrpc":"2.0","method":"tools/call","params":{"h":"${pad}"},"id":{"x":1}}\n`);
+  stdin.write(`{"jsonrpc":"2.0","method":"tools/call","params":{"h":"${pad}"},"id":"${'Z'.repeat(70 * 1024)}"}\n`);
+  stdin.write(`not json at all ${pad}\n`);
+  stdin.write(`{"jsonrpc":"2.0","method":"notifications/progress","params":{"h":"${pad}"}}\n`);
+  stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(out.map((m) => [m.id, m.error && m.error.code]), [['L'.repeat(512), -32600], [9, -32600], [null, -32600], [null, -32600], [null, -32600]]);
+  assert.deepEqual(got.map((m) => m.id), [1], 'the next message is still delivered');
 });

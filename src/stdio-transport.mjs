@@ -6,23 +6,28 @@
 // - SDK 1.26 read messages of any size. SDK >= 1.27 closes the whole transport
 //   when its read buffer passes 10 MiB, so one big inline-HTML request made the
 //   server go silent (not even ping was answered).
-// - Here a message may be up to MAX_MESSAGE_BYTES. That covers the largest JSON
-//   body the PageBolt API accepts on any route this server calls (5 MiB,
-//   express.json limit on /api/v1/og-image; the other tool routes take 2 MiB),
-//   even when the client escapes non-ASCII text as \uXXXX (up to 3x the UTF-8
-//   size), plus 1 MiB for the JSON-RPC envelope.
-// - A longer line is skipped (never buffered): a request gets a JSON-RPC error
-//   with its own id (-32600, "too large"), a notification is dropped, and the
-//   transport keeps reading the next line. Memory stays bounded by the limit.
+// - Here a message may be up to MAX_MESSAGE_BYTES. That covers every request
+//   the PageBolt API could accept: its largest JSON body on a route this server
+//   calls is 5 MiB (express.json limit on /api/v1/og-image; the other tool
+//   routes take 2 MiB), and a client may escape every byte of it as \uXXXX
+//   (6 bytes per byte), plus 1 MiB for the JSON-RPC envelope.
+// - A longer line is skipped (never buffered) and always answered with a
+//   JSON-RPC error (-32600, "too large"): with the request's id when it can be
+//   recovered (top-level "id", also when the key is escaped), otherwise with
+//   id null. Only a well-formed notification (top-level "method", no "id") is
+//   dropped without an answer, as JSON-RPC requires. The transport keeps
+//   reading the next line. Memory stays bounded by the limit.
 import process from 'node:process';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 
 const MiB = 1024 * 1024;
 export const API_MAX_TOOL_BODY_BYTES = 5 * MiB;
-export const MAX_MESSAGE_BYTES = 3 * API_MAX_TOOL_BODY_BYTES + 1 * MiB;
+export const MAX_MESSAGE_BYTES = 6 * API_MAX_TOOL_BODY_BYTES + 1 * MiB;
 export const MESSAGE_TOO_LARGE = -32600; // JSON-RPC "Invalid Request"
 
 const QUOTE = 0x22;
+const MAX_KEY_BYTES = 64; // enough for "id" with every character escaped
+const MAX_ID_BYTES = 64 * 1024; // longer ids are answered with id null
 const BACKSLASH = 0x5c;
 
 /**
@@ -40,22 +45,35 @@ export class TopLevelIdScanner {
     this.expectKey = false; // at depth 1, the next string is a key
     this.capturing = false; // reading the value of top-level "id"
     this.value = [];
+    this.valueTooLong = false;
     this.id = undefined;
+    this.sawId = false; // a top-level "id" member exists (usable or not)
+    this.sawMethod = false; // a top-level "method" member exists
+    this.complete = false; // the top-level object was closed
+    this.malformed = false;
+  }
+
+  /** True when the text is a well-formed notification: answering it would break JSON-RPC. */
+  get isNotification() {
+    return this.complete && !this.malformed && this.sawMethod && !this.sawId;
   }
 
   feed(buf) {
     for (let i = 0; i < buf.length; i++) {
       const c = buf[i];
-      if (this.capturing && this.value.length < 512) this.value.push(c);
+      if (this.capturing) {
+        if (this.value.length < MAX_ID_BYTES) this.value.push(c);
+        else this.valueTooLong = true;
+      }
       if (this.inString) {
         if (this.escaped) this.escaped = false;
         else if (c === BACKSLASH) this.escaped = true;
         else if (c === QUOTE) {
           this.inString = false;
-          if (this.key) { this.lastKey = Buffer.from(this.key).toString('utf8'); this.key = null; }
+          if (this.key) { this.lastKey = decodeKey(this.key); this.key = null; }
           continue;
         }
-        if (this.key && this.key.length < 16) this.key.push(c);
+        if (this.key && this.key.length <= MAX_KEY_BYTES) this.key.push(c);
         continue;
       }
       if (c === QUOTE) {
@@ -64,18 +82,26 @@ export class TopLevelIdScanner {
         continue;
       }
       if (c === 0x7b || c === 0x5b) { // { [
+        if (this.complete) this.malformed = true;
         this.depth++;
         if (this.depth === 1 && c === 0x7b) this.expectKey = true;
         continue;
       }
       if (c === 0x7d || c === 0x5d) { // } ]
-        if (this.depth === 1) this.finishValue(true);
+        if (this.depth === 1) { this.finishValue(true); this.complete = true; }
         this.depth--;
+        if (this.depth < 0) this.malformed = true;
         continue;
       }
       if (this.depth !== 1) continue;
       if (c === 0x3a) { // :
-        if (this.lastKey === 'id' && this.id === undefined) { this.capturing = true; this.value = []; }
+        if (this.lastKey === 'id') {
+          if (this.sawId) this.malformed = true; // duplicate "id": do not guess
+          this.sawId = true;
+          this.capturing = true;
+          this.value = [];
+          this.valueTooLong = false;
+        } else if (this.lastKey === 'method') this.sawMethod = true;
         this.lastKey = null;
       } else if (c === 0x2c) { // ,
         this.finishValue(true);
@@ -87,6 +113,7 @@ export class TopLevelIdScanner {
   finishValue(dropLast) {
     if (!this.capturing) return;
     this.capturing = false;
+    if (this.valueTooLong || this.malformed) { this.id = undefined; return; }
     const raw = Buffer.from(dropLast ? this.value.slice(0, -1) : this.value).toString('utf8').trim();
     try {
       const v = JSON.parse(raw);
@@ -94,6 +121,17 @@ export class TopLevelIdScanner {
     } catch {
       // not a usable id
     }
+  }
+}
+
+function decodeKey(bytes) {
+  if (bytes.length > MAX_KEY_BYTES) return null;
+  const raw = Buffer.from(bytes).toString('utf8');
+  if (!raw.includes('\\')) return raw;
+  try {
+    return JSON.parse(`"${raw}"`);
+  } catch {
+    return null;
   }
 }
 
@@ -133,7 +171,8 @@ export class BoundedLineReader {
       }
       if (nl === -1) break;
       if (this.skipping) {
-        events.push({ oversized: { id: this.skipping.scanner.id, bytes: this.skipping.bytes } });
+        const { scanner } = this.skipping;
+        events.push({ oversized: { id: scanner.id, bytes: this.skipping.bytes, ...(scanner.isNotification ? { notification: true } : {}) } });
         this.skipping = null;
       } else {
         const buf = this.parts.length === 1 ? this.parts[0] : Buffer.concat(this.parts, this.size);
@@ -198,12 +237,13 @@ export class PageBoltStdioTransport {
     this.onmessage?.(message);
   }
 
-  _rejectOversized({ id, bytes }) {
+  _rejectOversized({ id, bytes, notification }) {
     const text = `Request too large: ${bytes} bytes exceeds this MCP server's limit of ${this._maxMessageBytes} bytes per message ` +
       `(the PageBolt API accepts at most ${API_MAX_TOOL_BODY_BYTES} bytes of JSON per request). Send less inline content, e.g. a URL instead of inline HTML.`;
     this.onerror?.(new Error(text));
-    if (id === undefined) return; // a notification (or no usable id): nothing to answer
-    this.send({ jsonrpc: '2.0', id, error: { code: MESSAGE_TOO_LARGE, message: text } }).catch((error) => this.onerror?.(error));
+    if (notification) return; // JSON-RPC: a notification is never answered
+    // A request whose id cannot be recovered is still answered, with id null.
+    this.send({ jsonrpc: '2.0', id: id === undefined ? null : id, error: { code: MESSAGE_TOO_LARGE, message: text } }).catch((error) => this.onerror?.(error));
   }
 
   async close() {

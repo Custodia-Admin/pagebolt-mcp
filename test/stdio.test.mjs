@@ -89,7 +89,7 @@ for (const [label, args, file] of [
       await until(() => stub.requests.length === 1);
       await sleep(100); // headers and half the body are in
       await srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7, reason: 'user pressed stop' } });
-      await sleep(50);
+      await sleep(200); // let the server read the cancel before the body completes (CPU-loaded runs)
       const seen = srv.messages.length;
       release();
       await sleep(400); // the body finishes after the cancel; several heartbeat intervals
@@ -114,48 +114,79 @@ test('stdio: the request deadline covers a stalled HTTP body (MCP-DIST-6)', asyn
 });
 
 // ── Large stdio messages ─────────────────────────────────────────────────
-// The largest JSON body the PageBolt API accepts on a route this server calls
-// is 5 MiB (express.json limit on /api/v1/og-image; every other tool route is
-// 2 MiB). A client that escapes non-ASCII (\u00e9: 6 bytes for a 2-byte UTF-8
-// character) sends up to 3x that on stdio. SDK 1.26 read messages of any size;
-// SDK 1.32 closes the transport above 10 MiB and the server goes silent.
+// Base 31fb519 (SDK 1.26) read stdio messages of any size; SDK 1.32 closes the
+// transport above 10 MiB. The largest JSON body the PageBolt API accepts on a
+// route this server calls is 5 MiB (express.json limit on /api/v1/og-image;
+// the other tool routes take 2 MiB). A client may send every character as a
+// JSON \uXXXX escape: 6 bytes per byte. So every request the API could accept
+// fits in 6 x 5 MiB + 1 MiB of envelope = 31 MiB, and must be handled.
 const MiB = 1024 * 1024;
 
-/** A JSON-RPC line with `id` LAST (the SDK client's key order) and a nested "id" before it. */
-function bigCallLine(id, args) {
-  const params = JSON.stringify({ name: 'create_og_image', _meta: { id: 'nested-not-the-request-id' }, arguments: args });
-  const ascii = params.replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  return `{"method":"tools/call","params":${ascii},"jsonrpc":"2.0","id":${JSON.stringify(id)}}`;
+/** Escape EVERY character of `s` as \uXXXX (worst-case expansion: 6 bytes per ASCII byte). */
+function escapeAll(s) {
+  const parts = new Array(s.length);
+  for (let i = 0; i < s.length; i++) parts[i] = `\\u${s.charCodeAt(i).toString(16).padStart(4, '0')}`;
+  return parts.join('');
 }
 
-test('stdio: a 14 MiB message (ASCII-escaped 4.6 MiB og-image body) is handled, and the server keeps answering', async () => {
-  const html = '<p>' + '\u00e9'.repeat(Math.floor(2.3 * MiB)) + '</p>';
-  const line = bigCallLine(41, { html });
-  assert.ok(line.length > 10 * MiB, `message must exceed the SDK default of 10 MiB (is ${line.length})`);
-  await withStdioServer((req, res, body) => {
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ data: Buffer.from(`og:${body.length}`).toString('base64'), size_bytes: body.length, duration_ms: 1 }));
-  }, async (srv, stub) => {
-    srv.send(line); // not awaited: a server that stopped reading never drains the pipe
-    const r = await srv.waitFor((m) => m.id === 41, 20_000, 'response to the 14 MiB request');
-    assert.ok(r.result, JSON.stringify(r).slice(0, 300));
-    assert.notEqual(r.result.isError, true, r.result.content && r.result.content[0].text);
-    assert.equal(stub.requests.length, 1);
-    assert.ok(stub.requests[0].bytes <= 5 * MiB, `forwarded body ${stub.requests[0].bytes} B fits the API's 5 MiB og-image limit`);
-    assert.ok((await srv.request('ping', {}, { timeoutMs: 5000 })).result, 'server still answers ping');
-  });
-});
+/**
+ * A create_og_image call line with `id` LAST (the SDK client's key order) and
+ * nested "id" keys before it. `idKey` / `idRaw` allow an escaped key or an
+ * unusable id; `escape` sends the html fully \u-escaped.
+ */
+function ogCallLine({ id, html, escape = false, idKey = '"id"', idRaw }) {
+  const h = escape ? `"${escapeAll(html)}"` : JSON.stringify(html);
+  const idPart = idRaw !== undefined ? idRaw : JSON.stringify(id);
+  return `{"method":"tools/call","params":{"name":"create_og_image","_meta":{"id":"nested"},"arguments":{"html":${h}}},"jsonrpc":"2.0",${idKey}:${idPart}}`;
+}
 
-test('stdio: a message above the limit gets a JSON-RPC error with its id; the server stays alive and sends no HTTP request', async () => {
-  const line = bigCallLine('big-1', { html: 'x'.repeat(17 * MiB) });
+const ogStub = (req, res, body) => {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ data: Buffer.from(`og:${body.length}`).toString('base64'), size_bytes: body.length, duration_ms: 1 }));
+};
+
+for (const [label, htmlBytes, id] of [
+  ['18.9 MB message (reviewer case: 3,145,700-char og-image html, every character \\u-escaped)', 3_145_700, 41],
+  ['30.9 MiB message (5 MiB og-image body, the API maximum, every character \\u-escaped)', 5 * MiB - 64, 42],
+]) {
+  test(`stdio: a ${label} is handled like base, and the server keeps answering`, async () => {
+    const line = ogCallLine({ id, html: 'a'.repeat(htmlBytes), escape: true });
+    assert.ok(line.length > 18 * 1000 * 1000, `message must be large (is ${line.length})`);
+    await withStdioServer(ogStub, async (srv, stub) => {
+      srv.send(line); // not awaited: a server that stopped reading never drains the pipe
+      const r = await srv.waitFor((m) => m.id === id, 30_000, `response to the ${line.length}-byte request`);
+      assert.ok(r.result, JSON.stringify(r).slice(0, 300));
+      assert.notEqual(r.result.isError, true, r.result.content && r.result.content[0].text);
+      assert.equal(stub.requests.length, 1);
+      assert.ok(stub.requests[0].bytes <= 5 * MiB, `forwarded body ${stub.requests[0].bytes} B fits the API's 5 MiB og-image limit`);
+      assert.ok((await srv.request('ping', {}, { timeoutMs: 5000 })).result, 'server still answers ping');
+    });
+  });
+}
+
+test('stdio: messages above the limit always get a JSON-RPC error (their id, or null); the server stays alive and sends no HTTP request', async () => {
+  const big = 'x'.repeat(32 * MiB);
+  const longId = 'L'.repeat(512);
   await withStdioServer(okJson({}), async (srv, stub) => {
-    srv.send(line); // not awaited: a server that stopped reading never drains the pipe
-    const r = await srv.waitFor((m) => m.id === 'big-1', 20_000, 'error response to the oversized request');
-    assert.equal(r.error && r.error.code, -32600, JSON.stringify(r).slice(0, 300));
-    assert.match(r.error.message, /too large/i);
-    // An oversized notification (no id) is dropped silently, then normal traffic continues.
-    srv.send(`{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":1,"progress":1,"message":"${'y'.repeat(17 * MiB)}"}}`);
-    assert.ok((await srv.request('ping', {}, { timeoutMs: 5000 })).result, 'server still answers ping');
+    const cases = [
+      { line: ogCallLine({ id: 'big-1', html: big }), id: 'big-1' },
+      { line: ogCallLine({ id: longId, html: big }), id: longId },
+      { line: ogCallLine({ id: 57, html: big, idKey: '"\\u0069d"' }), id: 57 },
+      { line: ogCallLine({ html: big, idRaw: '{"not":"an id"}' }), id: null },
+    ];
+    for (const c of cases) {
+      const seen = srv.messages.length;
+      srv.send(c.line); // not awaited: a server that stopped reading never drains the pipe
+      const r = await srv.waitFor((m) => srv.messages.indexOf(m) >= seen && 'error' in m && m.id === c.id, 30_000, `error response with id ${JSON.stringify(c.id).slice(0, 20)}`);
+      assert.equal(r.error.code, -32600, JSON.stringify(r).slice(0, 300));
+      assert.match(r.error.message, /too large/i);
+      assert.ok((await srv.request('ping', {}, { timeoutMs: 5000 })).result, 'server still answers ping');
+    }
+    // An oversized notification is dropped (JSON-RPC never answers one), then traffic continues.
+    const seen = srv.messages.length;
+    srv.send(`{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":1,"progress":1,"message":"${big}"}}`);
+    assert.ok((await srv.request('ping', {}, { timeoutMs: 30_000 })).result, 'server still answers ping');
+    assert.deepEqual(srv.messages.slice(seen).filter((m) => 'error' in m), []);
     const ok = await srv.request('tools/call', { name: 'list_jobs', arguments: {} });
     assert.notEqual(ok.result.isError, true);
     assert.deepEqual(stub.requests.map((q) => `${q.method} ${q.url}`), ['GET /api/v1/jobs']);
