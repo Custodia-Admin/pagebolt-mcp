@@ -16,7 +16,7 @@
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { PageBoltStdioTransport } from './stdio-transport.mjs';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import {
@@ -439,6 +439,18 @@ function errorMayRetry(method, err) {
   return errorCodes(err).some((c) => NOT_SENT_ERROR_CODES.has(c));
 }
 
+function requestTimeoutMs() {
+  // Test hook: PAGEBOLT_MCP_REQUEST_TIMEOUT_MS (clamped 10 ms - 10 min). Default 120 s.
+  const v = Number(process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS);
+  return Number.isFinite(v) && v > 0 ? Math.min(Math.max(v, 10), 600_000) : REQUEST_TIMEOUT_MS;
+}
+
+/** Throw if the client cancelled the current tool call (checked right before writing files). */
+function throwIfCancelled() {
+  const ctx = callContext.getStore();
+  if (ctx && ctx.signal && ctx.signal.aborted) throw cancelledError();
+}
+
 async function callApi(endpoint, options = {}) {
   requireApiKey();
   const unsafeBase = baseUrlProblem();
@@ -457,26 +469,41 @@ async function callApi(endpoint, options = {}) {
   const carriesElevenLabsKey = Object.keys(options.headers || {}).some((h) => h.toLowerCase() === 'x-elevenlabs-key');
   const ctx = callContext.getStore();
   const cancel = ctx && ctx.signal;
+  const timeoutMs = requestTimeoutMs();
+  const timeoutError = () => new Error(`PageBolt API error: request timed out after ${timeoutMs / 1000}s. The target site may be slow or unresponsive.`);
 
   let lastError;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     if (cancel && cancel.aborted) throw cancelledError();
+    // The deadline and the cancellation hook stay armed until the response BODY
+    // has been read (guardBody), not only until the headers arrive: a stalled
+    // body times out, and a cancel during the body stops the call before
+    // anything is written. release() disarms both; it is idempotent.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    const onCancel = () => controller.abort();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onCancel = () => { clearTimeout(timer); controller.abort(); };
     if (cancel) cancel.addEventListener('abort', onCancel, { once: true });
+    const release = () => {
+      clearTimeout(timer);
+      if (cancel) cancel.removeEventListener('abort', onCancel);
+    };
+    const abortError = () => (cancel && cancel.aborted ? cancelledError() : timeoutError());
+    let handedOff = false;
 
     try {
+      // Same-origin redirects only (MCP-DIST-2); the deadline stays armed through the body (guardBody).
       const res = await fetchSameOrigin(url, { method, headers, body, signal: controller.signal });
-      clearTimeout(timer);
 
       if (res.ok) {
         if (ctx) ctx.lastApiError = null;
-        return trackResponse(res, endpoint, method);
+        handedOff = true;
+        return guardBody(res, { signal: controller.signal, release, abortError, ctx, endpoint, method });
       }
 
+      // Retry rule: statusRetryDelay (MCP-DIST-5). release() disarms this attempt's deadline before waiting.
       const retryDelay = attempt < MAX_RETRIES ? statusRetryDelay(method, res, attempt) : null;
       if (retryDelay !== null) {
+        release();
         await sleep(retryDelay, cancel);
         continue;
       }
@@ -484,13 +511,14 @@ async function callApi(endpoint, options = {}) {
       let errorMsg;
       let errJson = null;
       try {
-        errJson = await res.json();
+        errJson = await guardBody(res, { signal: controller.signal, release, abortError }).json();
         errorMsg = errJson.error || JSON.stringify(errJson);
         // Surface structured fields from PageBolt's clearer browser errors
         if (errJson.code) errorMsg += ` [${errJson.code}]`;
         if (errJson.hint) errorMsg += ` Hint: ${errJson.hint}`;
         errorMsg = oneLine(errorMsg); // may quote page text (MCP-DIST-3)
       } catch {
+        if (controller.signal.aborted) throw abortError();
         errorMsg = `HTTP ${res.status} ${res.statusText}`;
       }
       const httpErr = new Error(`PageBolt API error (${res.status}): ${errorMsg}`);
@@ -504,11 +532,9 @@ async function callApi(endpoint, options = {}) {
       httpErr.retryAfterHeader = res.headers.get('retry-after');
       throw httpErr;
     } catch (err) {
-      clearTimeout(timer);
+      release();
       if (cancel && cancel.aborted) throw cancelledError();
-      if (err.name === 'AbortError') {
-        throw new Error(`PageBolt API error: request timed out after ${REQUEST_TIMEOUT_MS / 1000}s. The target site may be slow or unresponsive.`);
-      }
+      if (err.name === 'AbortError' || controller.signal.aborted) throw timeoutError();
       lastError = err;
       if (ctx) ctx.lastApiError = err;
       if (attempt < MAX_RETRIES && errorMayRetry(method, err)) {
@@ -517,22 +543,52 @@ async function callApi(endpoint, options = {}) {
       }
       throw err;
     } finally {
-      if (cancel) cancel.removeEventListener('abort', onCancel);
+      if (!handedOff) release();
     }
   }
   throw lastError;
 }
 
-/** Keep each parsed JSON body of a successful call (structuredContent is built from them). */
-function trackResponse(res, endpoint, method) {
-  const ctx = callContext.getStore();
-  if (!ctx || typeof res.json !== 'function') return res;
-  const parse = res.json.bind(res);
-  res.json = async () => {
-    const data = await parse();
-    ctx.responses.push({ endpoint, method, data });
-    return data;
+/**
+ * Keep a request's deadline and cancellation armed while its body is read:
+ * json()/text()/arrayBuffer()/blob() reject with the cancel (or timeout) error
+ * as soon as the request is aborted, even when the body stalls, and release()
+ * runs once the body has been read. The tool call's context also runs it when
+ * the call ends, for responses whose body is never read. Inside a tool call each
+ * parsed JSON body is kept (structuredContent is built from them).
+ */
+function guardBody(res, { signal, release, abortError, ctx, endpoint, method }) {
+  if (ctx) ctx.releases.push(release);
+  const guard = (read) => async (...args) => {
+    let onAbort;
+    try {
+      if (signal.aborted) throw abortError();
+      const aborted = new Promise((_, reject) => {
+        onAbort = () => reject(abortError());
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      const reading = Promise.resolve().then(() => read(...args));
+      reading.catch(() => {}); // the abort may win the race; never leave it unhandled
+      return await Promise.race([reading, aborted]);
+    } catch (err) {
+      if (signal.aborted) throw abortError();
+      throw err;
+    } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+      release();
+    }
   };
+  for (const m of ['json', 'text', 'arrayBuffer', 'blob']) {
+    if (typeof res[m] === 'function') res[m] = guard(res[m].bind(res));
+  }
+  if (ctx && typeof res.json === 'function') {
+    const parse = res.json;
+    res.json = async () => {
+      const data = await parse();
+      ctx.responses.push({ endpoint, method, data });
+      return data;
+    };
+  }
   return res;
 }
 
@@ -763,19 +819,25 @@ observe_page with format:"flatdomtree" returns dom_text (\`[1]<button>Sign in</b
 // ─── Tool metadata: titles, annotations, output schemas ─────────
 // Kept in one table so every tool's registration below is unchanged apart from
 // going through registerTool (see toolRegistrar). Annotation rationale:
-// .notes/scorecard.md and the README. Rules used:
+// .notes/scorecard.md and the README. Rules used (conservative: a hint may
+// only promise what holds for EVERY call the tool accepts):
 //   - Metering (requests charged) is NOT treated as modifying the environment;
 //     each description states the cost instead.
-//   - readOnlyHint: true = the tool only reads (capture/perception in PageBolt's
-//     disposable cloud browser, or account/job lookups). An optional click /
-//     injectJs / session_id on a capture tool runs the CALLER's action on the
-//     target first; the hint describes the tool, not that caller-supplied code.
+//   - readOnlyHint: true only for tools that cannot act on a target site or
+//     session: account/job lookups and create_og_image (renders its own
+//     template; no target site, cookies or session). take_screenshot,
+//     inspect_page and visual_diff accept caller JavaScript (injectJs) and/or
+//     clicks, and with session_id they (and observe_page) navigate a
+//     persistent session, so they are not read-only and not idempotent.
 //   - destructiveHint: true = it can overwrite or delete something: a local
-//     file (saveTo), a session, or state on the target site (form submits,
-//     clicks chosen by the caller or by the act_on_page agent).
+//     file (saveTo), a session or its current page, or state on the target
+//     site (form submits, clicks/scripts chosen by the caller or by the
+//     act_on_page agent).
 //   - openWorldHint: true = it reaches third-party sites/services.
 const ro = (openWorld) => ({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: openWorld });
 const rw = ({ destructive, idempotent, openWorld }) => ({ readOnlyHint: false, destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: openWorld });
+// Capture/perception on a target site: caller JS, clicks or session navigation possible.
+const capture = () => rw({ destructive: true, idempotent: false, openWorld: true });
 
 // Output schemas: every field optional (it appears when the API returned it),
 // every object open (.passthrough(), so new fields never break strict clients).
@@ -801,7 +863,7 @@ const idShape = () => z.union([S(), N()]);
 const TOOL_META = {
   take_screenshot: {
     title: 'Take Screenshot',
-    annotations: ro(true),
+    annotations: capture(),
     output: obj({ format: S(), mime_type: S(), size_bytes: N(), duration_ms: N(), metadata: z.record(ANY()) }),
     structured: ({ last }, args) => {
       const d = last('/api/v1/screenshot');
@@ -864,7 +926,7 @@ const TOOL_META = {
   },
   inspect_page: {
     title: 'Inspect Page Elements',
-    annotations: ro(true),
+    annotations: capture(),
     output: obj({
       untrusted_content: S(), url: S(), title: S(), metadata: obj({ description: S(), lang: S(), httpStatusCode: N() }),
       headings: arr(obj({ level: N(), text: S(), selector: S() })),
@@ -878,7 +940,7 @@ const TOOL_META = {
   },
   observe_page: {
     title: 'Observe Page (Agent View)',
-    annotations: ro(true),
+    annotations: capture(),
     output: obj({
       untrusted_content: S(), url: S(), title: S(), pageType: S(), metadata: obj({ httpStatusCode: N() }),
       actions: arr(obj({ intent: S(), elementIds: arr(S()) })),
@@ -935,7 +997,7 @@ const TOOL_META = {
   },
   visual_diff: {
     title: 'Visual Diff',
-    annotations: ro(true),
+    annotations: capture(),
     output: obj({ changed_pct: N(), changed_pixels: N(), total_pixels: N(), url_a: S(), url_b: S(), duration_ms: N() }),
     structured: ({ last }) => last('/api/v1/diff'),
   },
@@ -1100,6 +1162,7 @@ async function runTool(name, handler, args, extra) {
     responses: [],
     facts: {},
     lastApiError: null,
+    releases: [],
   };
   return callContext.run(ctx, async () => {
     const started = Date.now();
@@ -1107,6 +1170,11 @@ async function runTool(name, handler, args, extra) {
       ? setInterval(() => ctx.progress.send(`${name}: working (${Math.round((Date.now() - started) / 1000)}s elapsed)`), heartbeatIntervalMs())
       : null;
     if (beat && beat.unref) beat.unref();
+    // On cancel stop the heartbeat at once (callApi's own cancel hook aborts the
+    // request and clears its deadline); when the call ends, also disarm every
+    // deadline / cancel hook still armed for a response body nobody read.
+    const stopBeat = () => { if (beat) clearInterval(beat); };
+    if (ctx.signal) ctx.signal.addEventListener('abort', stopBeat, { once: true });
     try {
       let result = await handler(args, extra);
       if (!result || !Array.isArray(result.content)) return result;
@@ -1133,7 +1201,9 @@ async function runTool(name, handler, args, extra) {
       }
       return result;
     } finally {
-      if (beat) clearInterval(beat);
+      stopBeat();
+      if (ctx.signal) ctx.signal.removeEventListener('abort', stopBeat);
+      for (const release of ctx.releases.splice(0)) release();
     }
   });
 }
@@ -1188,6 +1258,7 @@ function createConfiguredServer() {
     instructions: SERVER_INSTRUCTIONS,
   });
   keepLegacyValidationErrors(srv);
+  cancelRequestIdZero(srv);
   registerTools(toolRegistrar(srv));
   registerPrompts(promptRegistrar(srv));
   registerResources(resourceRegistrar(srv));
@@ -1198,21 +1269,57 @@ function createConfiguredServer() {
  * SDK >= 1.27 reformats input-validation errors ("... at steps"). Callers saw
  * SDK 1.26's text (the zod issue list as JSON) until now, so rebuild exactly
  * that message. Falls back to the SDK's own error if anything is unexpected.
+ *
+ * SDK >= 1.27 also treats an OMITTED `arguments` member as {} (1.26 validated
+ * the missing value itself and refused the call on every tool). Without this,
+ * a bare tools/call would now run tools whose inputs are all optional (e.g.
+ * POST /api/v1/sessions, POST /api/v1/og-image). Keep the 1.26 refusal: parse
+ * `undefined` against the tool's schema and report that error. An explicit {}
+ * is validated as before.
  */
 function keepLegacyValidationErrors(srv) {
   if (typeof srv.validateToolInput !== 'function') return;
   const sdkValidate = srv.validateToolInput.bind(srv);
+  const legacyError = (toolName, parsed) =>
+    new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${toolName}: ${parsed.error.message}`);
   srv.validateToolInput = async (tool, args, toolName) => {
+    const schema = tool && tool.inputSchema;
+    if (args === undefined && schema && typeof schema.safeParseAsync === 'function') {
+      const parsed = await schema.safeParseAsync(undefined);
+      if (!parsed.success && parsed.error) throw legacyError(toolName, parsed);
+    }
     try {
       return await sdkValidate(tool, args, toolName);
     } catch (err) {
-      const schema = tool && tool.inputSchema;
       if (!(err instanceof McpError) || !schema || typeof schema.safeParseAsync !== 'function') throw err;
       let parsed;
       try { parsed = await schema.safeParseAsync(args ?? {}); } catch { throw err; }
       if (parsed.success || !parsed.error) throw err;
-      throw new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${toolName}: ${parsed.error.message}`);
+      throw legacyError(toolName, parsed);
     }
+  };
+}
+
+/**
+ * The SDK's notifications/cancelled handler (shared/protocol.js `_oncancel`)
+ * ignores falsy request ids, so a client whose tools/call had id 0 could not
+ * cancel it: polling, progress and the final response carried on. 0 is a valid
+ * JSON-RPC id; abort that request's handler the same way the SDK does for every
+ * other id. Other ids still go through the SDK unchanged.
+ */
+function cancelRequestIdZero(srv) {
+  const protocol = srv.server;
+  if (!protocol || typeof protocol._oncancel !== 'function') return;
+  const sdkOnCancel = protocol._oncancel.bind(protocol);
+  protocol._oncancel = async (notification) => {
+    const params = notification && notification.params;
+    if (params && params.requestId === 0) {
+      const controllers = protocol._requestHandlerAbortControllers;
+      const controller = controllers && typeof controllers.get === 'function' ? controllers.get(0) : undefined;
+      if (controller) controller.abort(params.reason);
+      return;
+    }
+    return sdkOnCancel(notification);
   };
 }
 
@@ -1380,6 +1487,7 @@ server.tool(
 
       const data = await res.json();
 
+      throwIfCancelled(); // never write the file for a cancelled call
       let savedPath = null;
       try {
         const outputPath = safePath(saveTo, './output.pdf', PDF_EXTS);
@@ -1777,6 +1885,7 @@ server.tool(
 
     // Best-effort save-to-disk + embedded-resource for a base64 video payload.
     const deliverInline = (data, extra = '') => {
+      throwIfCancelled(); // never write the file for a cancelled call
       let savedPath = null;
       try {
         const outputPath = safePath(saveTo, `./recording.${ext}`, VIDEO_EXTS);
@@ -3131,7 +3240,10 @@ export function createSandboxServer() {
 
 // ─── Start ──────────────────────────────────────────────────────
 async function main() {
-  const transport = new StdioServerTransport();
+  // Not the SDK's StdioServerTransport: see src/stdio-transport.mjs (message
+  // size limit that covers every request the PageBolt API accepts, and a clean
+  // JSON-RPC error instead of a closed transport above it).
+  const transport = new PageBoltStdioTransport();
   await server.connect(transport);
 }
 
