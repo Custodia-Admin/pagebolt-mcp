@@ -166,7 +166,7 @@ test(`A3 [${MODE}]: a finished job's file_url (another host) is never fetched`, 
   try {
     await realServer({ mode: MODE, baseUrl: `http://127.0.0.1:${api.port}` }, async (client) => {
       const args = MODE === 'stdio'
-        ? { steps: [{ action: 'navigate', url: 'https://example.com' }], saveTo: 'v.mp4' }
+        ? { steps: [{ action: 'navigate', url: 'https://example.com' }], async: true, saveTo: 'v.mp4' }
         : { steps: [{ action: 'navigate', url: 'https://example.com' }], wait_s: 1 };
       results.push(await client.callTool({ name: 'record_video', arguments: args }));
       results.push(await client.callTool({ name: 'get_job', arguments: { job_id: 'job_f' } }));
