@@ -956,7 +956,7 @@ function createConfiguredServer() {
     instructions: SERVER_INSTRUCTIONS,
   });
   keepLegacyValidationErrors(srv);
-  cancelRequestIdZero(srv);
+  cancelAnyRequestId(srv);
   registerTools(toolRegistrar(srv));
   registerPrompts(promptRegistrar(srv));
   registerResources(resourceRegistrar(srv));
@@ -1000,20 +1000,21 @@ function keepLegacyValidationErrors(srv) {
 
 /**
  * The SDK's notifications/cancelled handler (shared/protocol.js `_oncancel`)
- * ignores falsy request ids, so a client whose tools/call had id 0 could not
- * cancel it: polling, progress and the final response carried on. 0 is a valid
- * JSON-RPC id; abort that request's handler the same way the SDK does for every
- * other id. Other ids still go through the SDK unchanged.
+ * ignores falsy request ids, so a client whose tools/call had id 0 or "" could
+ * not cancel it: polling, progress, file writes and the final response carried
+ * on. Every string or number is a valid JSON-RPC id; look the handler up by the
+ * id as sent, whatever its value, and abort it the same way the SDK does.
  */
-function cancelRequestIdZero(srv) {
+function cancelAnyRequestId(srv) {
   const protocol = srv.server;
   if (!protocol || typeof protocol._oncancel !== 'function') return;
   const sdkOnCancel = protocol._oncancel.bind(protocol);
   protocol._oncancel = async (notification) => {
     const params = notification && notification.params;
-    if (params && params.requestId === 0) {
+    const id = params ? params.requestId : undefined;
+    if (typeof id === 'string' || typeof id === 'number') {
       const controllers = protocol._requestHandlerAbortControllers;
-      const controller = controllers && typeof controllers.get === 'function' ? controllers.get(0) : undefined;
+      const controller = controllers && typeof controllers.get === 'function' ? controllers.get(id) : undefined;
       if (controller) controller.abort(params.reason);
       return;
     }

@@ -76,19 +76,23 @@ function stalledBody(body, gate) {
   };
 }
 
-for (const [label, args, file] of [
-  ['generate_pdf', { name: 'generate_pdf', arguments: { url: 'https://example.com', saveTo: 'out.pdf' } }, 'out.pdf'],
-  ['record_video (sync, saveTo)', { name: 'record_video', arguments: { steps: [{ action: 'navigate', url: 'https://example.com' }], saveTo: 'rec.mp4' } }, 'rec.mp4'],
+// Every valid JSON-RPC id, including the falsy ones (0 and '') that the SDK's
+// own cancel handler ignores.
+for (const [label, args, file, id] of [
+  ['generate_pdf', { name: 'generate_pdf', arguments: { url: 'https://example.com', saveTo: 'out.pdf' } }, 'out.pdf', 7],
+  ['generate_pdf (request id "")', { name: 'generate_pdf', arguments: { url: 'https://example.com' } }, 'output.pdf', ''],
+  ['generate_pdf (request id 0)', { name: 'generate_pdf', arguments: { url: 'https://example.com' } }, 'output.pdf', 0],
+  ['record_video (sync, saveTo)', { name: 'record_video', arguments: { steps: [{ action: 'navigate', url: 'https://example.com' }], saveTo: 'rec.mp4' } }, 'rec.mp4', 7],
 ]) {
   test(`stdio: cancelling ${label} while the HTTP body is still arriving writes no file and sends nothing more`, async () => {
     let release;
     const gate = new Promise((r) => { release = r; });
     const payload = { data: Buffer.from('%PDF-1.4 fake').toString('base64'), format: 'mp4', size_bytes: 13, duration_ms: 5 };
     await withStdioServer(stalledBody(payload, gate), async (srv, stub, work) => {
-      await srv.send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { ...args, _meta: { progressToken: 'p7' } } });
+      await srv.send({ jsonrpc: '2.0', id, method: 'tools/call', params: { ...args, _meta: { progressToken: 'p7' } } });
       await until(() => stub.requests.length === 1);
       await sleep(100); // headers and half the body are in
-      await srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7, reason: 'user pressed stop' } });
+      await srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'user pressed stop' } });
       await sleep(200); // let the server read the cancel before the body completes (CPU-loaded runs)
       const seen = srv.messages.length;
       release();
@@ -194,24 +198,26 @@ test('stdio: messages above the limit always get a JSON-RPC error (their id, or 
   });
 });
 
-test('stdio: notifications/cancelled for request id 0 stops the call (no more polls, progress or response)', async () => {
-  let polls = 0;
-  await withStdioServer((req, res) => {
-    res.writeHead(req.url === '/api/v1/video' ? 202 : 200, { 'content-type': 'application/json' });
-    if (req.url === '/api/v1/video') return res.end(JSON.stringify({ job_id: 'job_0', status: 'queued' }));
-    polls++;
-    return res.end(JSON.stringify({ id: 'job_0', status: 'processing' }));
-  }, async (srv) => {
-    await srv.send({ jsonrpc: '2.0', id: 0, method: 'tools/call', params: { name: 'record_video', arguments: { steps: [{ action: 'navigate', url: 'https://example.com' }] }, _meta: { progressToken: 'p0' } } });
-    await until(() => polls >= 1);
-    await srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 0, reason: 'user pressed stop' } });
-    await sleep(60); // one in-flight poll may still land
-    const pollsAtCancel = polls;
-    const seen = srv.messages.length;
-    await sleep(400); // twenty poll intervals, eight heartbeat intervals
-    assert.equal(polls, pollsAtCancel, 'polling must stop after cancelling request 0');
-    assert.deepEqual(srv.messages.slice(seen), [], 'no progress notification or response after cancelling request 0');
-    assert.ok(polls <= 2, `expected at most 2 polls, got ${polls}`);
-    assert.ok((await srv.request('ping', {})).result);
-  }, { env: { PAGEBOLT_MCP_POLL_INTERVAL_MS: '20', PAGEBOLT_MCP_PROGRESS_INTERVAL_MS: '50' } });
-});
+for (const id of [0, '']) {
+  test(`stdio: notifications/cancelled for request id ${JSON.stringify(id)} stops the call (no more polls, progress or response)`, async () => {
+    let polls = 0;
+    await withStdioServer((req, res) => {
+      res.writeHead(req.url === '/api/v1/video' ? 202 : 200, { 'content-type': 'application/json' });
+      if (req.url === '/api/v1/video') return res.end(JSON.stringify({ job_id: 'job_0', status: 'queued' }));
+      polls++;
+      return res.end(JSON.stringify({ id: 'job_0', status: 'processing' }));
+    }, async (srv) => {
+      await srv.send({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'record_video', arguments: { steps: [{ action: 'navigate', url: 'https://example.com' }] }, _meta: { progressToken: 'p0' } } });
+      await until(() => polls >= 1);
+      await srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'user pressed stop' } });
+      await sleep(60); // one in-flight poll may still land
+      const pollsAtCancel = polls;
+      const seen = srv.messages.length;
+      await sleep(400); // twenty poll intervals, eight heartbeat intervals
+      assert.equal(polls, pollsAtCancel, `polling must stop after cancelling request ${JSON.stringify(id)}`);
+      assert.deepEqual(srv.messages.slice(seen), [], `no progress notification or response after cancelling request ${JSON.stringify(id)}`);
+      assert.ok(polls <= 2, `expected at most 2 polls, got ${polls}`);
+      assert.ok((await srv.request('ping', {})).result);
+    }, { env: { PAGEBOLT_MCP_POLL_INTERVAL_MS: '20', PAGEBOLT_MCP_PROGRESS_INTERVAL_MS: '50' } });
+  });
+}
