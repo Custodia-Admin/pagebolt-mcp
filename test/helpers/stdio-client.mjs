@@ -27,7 +27,10 @@ export async function startStubApi(handler, { firstPort = PORT_MIN } = {}) {
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       const body = Buffer.concat(chunks);
-      requests.push({ method: req.method, url: req.url, bytes: body.length, headers: req.headers });
+      const entry = { method: req.method, url: req.url, bytes: body.length, headers: req.headers, closed: false };
+      requests.push(entry);
+      // `closed`: the response's connection went away (finished, or the client dropped it).
+      res.on('close', () => { entry.closed = true; });
       Promise.resolve(handler(req, res, body)).catch((err) => {
         if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: String(err && err.message) }));

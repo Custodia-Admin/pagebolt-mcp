@@ -195,6 +195,13 @@ async function callApi(endpoint, options = {}) {
       clearTimeout(timer);
       if (cancel) cancel.removeEventListener('abort', onCancel);
     };
+    // release() and close the response: a body nobody will read (a discarded
+    // 503 before a retry, an unread body when the call ends) must not keep the
+    // connection, and with it the process, alive. A no-op once a body was read.
+    const dispose = () => {
+      release();
+      if (!controller.signal.aborted) controller.abort();
+    };
     const abortError = () => (cancel && cancel.aborted ? cancelledError() : timeoutError());
     let handedOff = false;
 
@@ -205,7 +212,7 @@ async function callApi(endpoint, options = {}) {
         if (ctx) ctx.lastApiError = null;
         handedOff = true;
         if (method === 'GET') {
-          return guardBody(res, { signal: controller.signal, release, abortError, ctx, endpoint, method });
+          return guardBody(res, { signal: controller.signal, release: dispose, abortError, ctx, endpoint, method });
         }
         // Accepted (2xx) non-GET: PageBolt has queued or done the work, so the
         // request must never be sent again (no retry here, and callers must not
@@ -217,11 +224,11 @@ async function callApi(endpoint, options = {}) {
         const acceptedAbortError = () => (cancel && cancel.aborted
           ? cancelledError()
           : acceptedBodyError(res.status, acceptedMs));
-        return guardBody(res, { signal: controller.signal, release, abortError: acceptedAbortError, ctx, endpoint, method, accepted: true });
+        return guardBody(res, { signal: controller.signal, release: dispose, abortError: acceptedAbortError, ctx, endpoint, method, accepted: true });
       }
 
       if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES) {
-        release();
+        dispose(); // this body is discarded: close it now, not after the retry delay
         const retryAfter = parseInt(res.headers.get('retry-after'), 10);
         const delayMs = retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1);
         await sleep(Math.min(delayMs, 10_000), cancel);
@@ -263,7 +270,7 @@ async function callApi(endpoint, options = {}) {
       }
       throw err;
     } finally {
-      if (!handedOff) release();
+      if (!handedOff) dispose();
     }
   }
   throw lastError;
