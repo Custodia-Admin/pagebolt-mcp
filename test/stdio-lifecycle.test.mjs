@@ -44,25 +44,46 @@ test('stdio: after the deadline every stalled 503 response is closed, and the pr
   }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300' } });
 });
 
-test('stdio: stdin EOF stops active polling (no further request, no file) and the process exits', async () => {
+test('stdio: stdin EOF during polling drains: polling continues to completion, the file is written, the answer is sent, then the process exits 0', async () => {
   let polls = 0;
   await withStdioServer((req, res) => {
-    res.writeHead(req.url === '/api/v1/video' ? 202 : 200, { 'content-type': 'application/json' });
-    if (req.url === '/api/v1/video') return res.end(JSON.stringify({ job_id: 'job_e', status: 'queued' }));
-    polls++;
-    return res.end(JSON.stringify({ id: 'job_e', status: 'processing' }));
+    if (req.url === '/api/v1/video') {
+      res.writeHead(202, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ job_id: 'job_e', status: 'queued' }));
+    }
+    if (req.url === '/api/v1/jobs/job_e') {
+      polls++;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (polls < 5) return res.end(JSON.stringify({ id: 'job_e', status: 'processing' }));
+      return res.end(JSON.stringify({ id: 'job_e', status: 'completed', output: { format: 'mp4', url: 'https://pagebolt.dev/v/job_e', file_url: `http://${req.headers.host}/v/job_e/file`, duration_ms: 1000 } }));
+    }
+    res.writeHead(200, { 'content-type': 'video/mp4' });
+    return res.end('FAKE-MP4');
   }, async (srv, stub, work) => {
     srv.send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'record_video', arguments: { steps: [{ action: 'navigate', url: 'https://example.com' }], async: true, saveTo: 'v.mp4' } } });
     await until(() => polls >= 1);
-    srv.child.stdin.end();
-    await until(() => srv.exited() !== null, 3000).catch(() => {});
-    const at = polls;
-    await sleep(300);
-    assert.ok(srv.exited(), 'process exits after stdin EOF while polling');
-    assert.equal(polls, at, 'no poll after the process exited');
-    assert.ok(polls <= 3, `polling stopped promptly (got ${polls} polls)`);
-    assert.deepEqual(readdirSync(work), []);
+    srv.child.stdin.end(); // the client closes stdin while the job is still processing
+    await until(() => srv.exited() !== null, 5000).catch(() => {});
+    assert.ok(srv.exited(), 'process exits once the in-flight call is answered');
+    assert.equal(srv.exited().code, 0);
+    assert.equal(polls, 5, 'polling continued after EOF until the job completed');
+    const answer = srv.messages.find((m) => m.id === 3);
+    assert.ok(answer && answer.result, 'the in-flight call is answered after stdin EOF');
+    assert.notEqual(answer.result.isError, true, JSON.stringify(answer).slice(0, 300));
+    assert.deepEqual(readdirSync(work), ['v.mp4']);
   }, { env: { PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
+});
+
+test('stdio: a request cancelled before stdin EOF is not waited for: the process exits promptly', async () => {
+  await withStdioServer(stalled503, async (srv, stub) => {
+    srv.send({ jsonrpc: '2.0', id: 0, method: 'tools/call', params: { name: 'check_usage', arguments: {} } });
+    await until(() => stub.requests.length === 1);
+    srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 0, reason: 'stop' } });
+    await sleep(50);
+    assert.ok(await exitsAfterEof(srv, 1500), 'process exits promptly after stdin EOF');
+    assert.equal(srv.exited().code, 0);
+    assert.equal(srv.messages.find((m) => m.id === 0), undefined, 'a cancelled request is not answered');
+  });
 });
 
 test('stdio: a closed stdout (EPIPE) does not crash the server', async () => {

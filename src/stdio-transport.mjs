@@ -195,12 +195,20 @@ export class BoundedLineReader {
 /**
  * MCP server transport over stdin/stdout (the SDK Transport interface).
  *
- * Lifecycle: stdin EOF closes the transport (the client is gone: the SDK then
- * aborts every in-flight request handler, so polling and downloads stop and
- * the process can exit). An error on stdout (EPIPE: the client stopped
- * reading) is reported via onerror and also closes the transport instead of
- * crashing the process. close() is idempotent and settles every send() that
- * is still waiting for 'drain'; send() after close() settles at once.
+ * Lifecycle:
+ * - stdin EOF DRAINS, it never cancels: no further message is read (a final
+ *   line without a newline is dropped, as SDK 1.26 did), every request already
+ *   received runs to completion under its own deadlines and its answer is
+ *   written, and once none is left the transport closes, so the process exits
+ *   (code 0). Same as base 31fb519, where `printf '<initialize>\n<tools/call>\n'
+ *   | npx pagebolt-mcp` gets its answer and its file; and the MCP stdio
+ *   shutdown sequence (the client closes stdin, waits, then signals). A
+ *   request the client cancelled (notifications/cancelled) is not waited for.
+ * - An error on stdout (EPIPE: the client stopped reading) is reported via
+ *   onerror and closes the transport (the SDK then aborts in-flight handlers:
+ *   nobody can read their answers) instead of crashing the process.
+ * - close() is idempotent and settles every send() that is still waiting for
+ *   'drain'; send() after close() settles at once.
  */
 export class PageBoltStdioTransport {
   constructor(stdin = process.stdin, stdout = process.stdout, { maxMessageBytes = MAX_MESSAGE_BYTES } = {}) {
@@ -226,7 +234,14 @@ export class PageBoltStdioTransport {
       }
     };
     this._onerror = (error) => { this.onerror?.(error); };
-    this._onend = () => { this.close().catch(() => {}); };
+    this._ended = false; // stdin EOF seen: draining
+    this._inFlight = new Map(); // request id key -> number of unanswered requests with it
+    this._onend = () => {
+      this._ended = true;
+      this._stdin.off('data', this._ondata);
+      this._reader.clear();
+      this._closeIfDrained();
+    };
     this._onstdouterror = (error) => {
       this.onerror?.(error);
       this.close().catch(() => {});
@@ -252,7 +267,36 @@ export class PageBoltStdioTransport {
       this.onerror?.(error);
       return;
     }
+    this._track(message);
     this.onmessage?.(message);
+  }
+
+  /** In-flight bookkeeping for the EOF drain: requests received, minus answered or cancelled ones. */
+  _track(message) {
+    if (typeof message.method !== 'string') return;
+    if ('id' in message) {
+      const key = JSON.stringify(message.id);
+      this._inFlight.set(key, (this._inFlight.get(key) || 0) + 1);
+    } else if (message.method === 'notifications/cancelled' && message.params && 'requestId' in message.params) {
+      // The SDK aborts a cancelled request and never answers it: do not wait for it.
+      this._settleRequest(message.params.requestId);
+    }
+  }
+
+  _settleRequest(id) {
+    const key = JSON.stringify(id);
+    const n = this._inFlight.get(key);
+    if (!n) return;
+    if (n === 1) this._inFlight.delete(key);
+    else this._inFlight.set(key, n - 1);
+  }
+
+  _closeIfDrained() {
+    if (!this._ended || this._closed || this._inFlight.size) return;
+    // After the current answer's write has been handed to stdout.
+    setImmediate(() => {
+      if (!this._closed && !this._inFlight.size) this.close().catch(() => {});
+    });
   }
 
   _rejectOversized({ id, bytes, notification }) {
@@ -261,7 +305,8 @@ export class PageBoltStdioTransport {
     this.onerror?.(new Error(text));
     if (notification) return; // JSON-RPC: a notification is never answered
     // A request whose id cannot be recovered is still answered, with id null.
-    this.send({ jsonrpc: '2.0', id: id === undefined ? null : id, error: { code: MESSAGE_TOO_LARGE, message: text } }).catch((error) => this.onerror?.(error));
+    // Written directly: it was never delivered, so it is not in flight.
+    this._write({ jsonrpc: '2.0', id: id === undefined ? null : id, error: { code: MESSAGE_TOO_LARGE, message: text } }).catch((error) => this.onerror?.(error));
   }
 
   async close() {
@@ -282,6 +327,16 @@ export class PageBoltStdioTransport {
   }
 
   send(message) {
+    const isAnswer = message && typeof message.method !== 'string' && 'id' in message && ('result' in message || 'error' in message);
+    const written = this._write(message);
+    if (!isAnswer) return written;
+    return written.then(() => {
+      this._settleRequest(message.id);
+      this._closeIfDrained();
+    });
+  }
+
+  _write(message) {
     return new Promise((resolve) => {
       if (this._closed) return resolve();
       const json = JSON.stringify(message) + '\n';

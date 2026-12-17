@@ -16,11 +16,14 @@
 // request (method, path, sha256 of the body), the JSON-RPC outcome for the
 // request id, the files written in its working directory, what happened after
 // a cancel or stdin EOF, and whether the process exits after stdin EOF.
+// stdin EOF drains (as on base): the in-flight call must finish exactly as
+// with stdin open, so eof@* scenarios are compared like mode none.
 //
 // Then it classifies each scenario: SAME, DOCUMENTED (a difference listed in
 // RULES below) or DIFF, and checks hard invariants on this tree (HEAD) only:
-// never more POSTs than base, no HTTP request and no file after a cancel/EOF,
-// no response after a cancel, process exit after stdin EOF.
+// never more POSTs than base, no HTTP request and no file after a cancel,
+// no response after a cancel, an answer for the call in flight at stdin EOF,
+// process exit after stdin EOF (promptly when idle, after draining otherwise).
 //
 // Options: --quick (ids 1 and '' only), --filter <regex on scenario name>,
 //   --concurrency N (default 10), --sizes-only, --no-sizes,
@@ -393,12 +396,14 @@ async function runImpl(implName, scn) {
           rec.afterTrigger.messages = srv.messages.slice(seenBefore).length;
           rec.exitMs = await srv.eofAndWaitExit(EXIT_WAIT_MS);
         } else {
+          // stdin EOF drains: the call in flight finishes (bounded by its own
+          // deadlines, <= LIMIT_MS real) and is answered, then the process exits.
           const at = Date.now();
           srv.child.stdin.end();
           await sleepReal(30);
           rec.releasedAt = Date.now();
           release();
-          await Promise.race([srv.exited, sleepReal(EXIT_WAIT_MS)]);
+          await Promise.race([srv.exited, sleepReal(LIMIT_MS)]);
           rec.exitMs = srv.exitedAt() ? srv.exitedAt() - at : null;
           await sleepReal(100);
           response = srv.messages.find(srv.isResponse(scn.id)) || null;
@@ -434,7 +439,6 @@ async function runImpl(implName, scn) {
 const RULES = {
   GUIDANCE: 'HEAD appends one "How to fix:" item to PageBolt HTTP 401/402/403/429/500-599 errors (content[0] unchanged).',
   CANCEL: 'HEAD honours notifications/cancelled for every request id (incl. 0 and ""): it stops at once (no further HTTP request, no file); base ignores the cancel and keeps working. HEAD requests are a prefix of base requests.',
-  EOF: 'HEAD stops in-flight work at stdin EOF (no further HTTP request, no file, no response) and exits; base keeps working. HEAD requests are a prefix of base requests.',
   BODY_DEADLINE: 'MCP-DIST-6: HEAD applies the 120 s request deadline to response bodies of GETs and error answers (and 600 s to the body of an accepted 2xx POST); base waits for the body (or for undici\'s own body timeout). HEAD requests are a prefix of base requests and HEAD never resubmits an accepted POST.',
   ACCEPTED_NO_RESUBMIT: 'Billing safety: after PageBolt accepted the async video enqueue (2xx) and its response body then failed (base: undici\'s 300 s body timeout) or carried no job id, base fell back to a synchronous render: a second POST and a second billable video. HEAD never resubmits an accepted request: one POST and a clear isError result naming the 2xx and that nothing was resent. HEAD requests are a prefix of base requests with fewer POSTs.',
   DOWNLOAD_IDLE: 'The hosted-video download (record_video async + saveTo) gives up when no bytes arrive for the request timeout (120 s): HEAD returns the hosted URLs with the "could not be downloaded" note and writes no file; base waited for undici\'s 300 s inactivity timeout. Same requests.',
@@ -458,12 +462,14 @@ function classify(scn, b, h) {
   // HEAD invariants (independent of base)
   const posts = (r) => r.requests.filter((q) => q.method === 'POST').length;
   if (posts(h) > posts(b)) out.invariants.push(`HEAD sent ${posts(h)} POSTs, base ${posts(b)}`);
-  if (scn.mode !== 'none' && !h.notes.includes('trigger point never reached')) {
+  const eof = scn.mode.startsWith('eof');
+  if (scn.mode.startsWith('cancel') && !h.notes.includes('trigger point never reached')) {
     if (h.afterTrigger.requests) out.invariants.push(`HEAD sent ${h.afterTrigger.requests} HTTP request(s) after the ${scn.mode.split('@')[0]}`);
     if (h.afterTrigger.files.length) out.invariants.push(`HEAD wrote ${h.afterTrigger.files.join(',')} after the ${scn.mode.split('@')[0]}`);
     if (h.outcome.kind !== 'none' && !h.answeredBeforeTrigger) out.invariants.push(`HEAD answered after the ${scn.mode.split('@')[0]}`);
   }
-  if (h.exitMs == null) out.invariants.push('HEAD did not exit within 1.5 s of stdin EOF');
+  if (eof && h.outcome.kind === 'none') out.invariants.push('HEAD did not answer the call in flight at stdin EOF');
+  if (h.exitMs == null) out.invariants.push(eof ? `HEAD did not exit within ${LIMIT_MS / 1000} s of stdin EOF (drain)` : 'HEAD did not exit within 1.5 s of stdin EOF');
   if (h.openAfterAnswer && h.openAfterAnswer.length) out.invariants.push(`HEAD left ${h.openAfterAnswer.length} response(s) connected after answering: ${h.openAfterAnswer.join(', ')}`);
   if (h.notes.some((n) => n.startsWith('harness error'))) out.invariants.push(h.notes.join('; '));
 
@@ -475,11 +481,9 @@ function classify(scn, b, h) {
     out.rules.push('CANCEL');
     return finish(out, 'DOCUMENTED');
   }
-  if (scn.mode.startsWith('eof') && prefix && h.outcome.kind === 'none') {
-    out.rules.push('EOF');
-    return finish(out, 'DOCUMENTED');
-  }
-  if (scn.mode === 'none' && sameReq && filesKey(b) === filesKey(h) && b.outcome.kind === 'result' && h.outcome.kind === 'result') {
+  // stdin EOF drains, so eof@* scenarios get exactly the rules of mode none.
+  const noneLike = scn.mode === 'none' || eof;
+  if (noneLike && sameReq && filesKey(b) === filesKey(h) && b.outcome.kind === 'result' && h.outcome.kind === 'result') {
     const bc = b.outcome.content || [];
     const hc = h.outcome.content || [];
     if (b.outcome.isError && h.outcome.isError && hc.length === bc.length + 1 && isGuidance(hc[hc.length - 1])
@@ -488,17 +492,17 @@ function classify(scn, b, h) {
       return finish(out, 'DOCUMENTED');
     }
   }
-  if (scn.mode === 'none' && prefix && posts(h) < posts(b) && h.outcome.kind === 'result' && h.outcome.isError
+  if (noneLike && prefix && posts(h) < posts(b) && h.outcome.kind === 'result' && h.outcome.isError
     && /accepted the request \(HTTP 2\d\d\)[\s\S]*not resent/.test(JSON.stringify(h.outcome.content))) {
     out.rules.push('ACCEPTED_NO_RESUBMIT');
     return finish(out, 'DOCUMENTED');
   }
-  if (scn.mode === 'none' && scn.name.startsWith('record_video[async+download] req#3') && sameReq && !h.files.length
+  if (noneLike && scn.name.startsWith('record_video[async+download] req#3') && sameReq && !h.files.length
     && h.outcome.kind === 'result' && !h.outcome.isError && /could not be downloaded/.test(JSON.stringify(h.outcome.content))) {
     out.rules.push('DOWNLOAD_IDLE');
     return finish(out, 'DOCUMENTED');
   }
-  if (scn.mode === 'none' && ['stalled-body', 'slow-body', 'http503-stalled-body'].includes(scn.behaviour) && prefix
+  if (noneLike && ['stalled-body', 'slow-body', 'http503-stalled-body'].includes(scn.behaviour) && prefix
     && h.outcome.kind === 'result' && h.outcome.isError
     && /request timed out after|response body did not arrive/.test(JSON.stringify(h.outcome.content))) {
     out.rules.push('BODY_DEADLINE');
@@ -609,6 +613,7 @@ function mdReport(rows, sizeRows, started, flaky = 0) {
   lines.push('');
   lines.push('## Documented differences');
   for (const [k, v] of Object.entries(RULES)) lines.push(`- **${k}** (${count((r) => r.c.rules.includes(k))} scenarios): ${v}`);
+  lines.push('- stdin EOF (eof@request, eof@body): no rule of its own. HEAD drains like base: the call in flight finishes and is answered, its file is written, then the process exits; each eof scenario is compared with base exactly like mode none (same requests, answer and files; only the rules above apply).');
   lines.push('- Not compared: request headers (User-Agent is `pagebolt-mcp/<version>` on HEAD), `structuredContent` (HEAD only), progress notifications (no progressToken is sent).');
   lines.push('');
   lines.push('## By behaviour x mode (SAME / DOCUMENTED / DIFF / invariant failures)');
