@@ -33,13 +33,14 @@ test('every recorded row is classified as recorded', () => {
   }
 });
 
-test('rule table: GUIDANCE only, and only where base returned an error result, outside cancel modes', () => {
+test('rule table: GUIDANCE only, and only where base returned an error result', () => {
   assert.deepEqual(Object.keys(RULES), ['GUIDANCE']);
   for (const row of RULE_ROWS) {
     const [, , , mode, baseClass] = row.key.split(' | ');
     assert.equal(row.rule, 'GUIDANCE', row.key);
     assert.equal(baseClass, 'error', row.key);
-    assert.ok(['none', 'eof@request', 'eof@body'].includes(mode), row.key);
+    // cancel modes too: the cancel is not acted on, and ids 0 / "" are answered on both servers
+    assert.ok(['none', 'eof@request', 'eof@body', 'cancel@request', 'cancel@body'].includes(mode), row.key);
     assert.ok([401, 500].includes(row.status), row.key);
   }
 });
@@ -71,7 +72,7 @@ test('rule rows are found by exact tuple equality only', () => {
   const r = rows.find((x) => x.rules.includes('GUIDANCE'));
   const key = scenarioKey(r.s, r.b);
   assert.ok(RULE_INDEX.has(key));
-  for (const s of [{ ...r.s, mode: 'cancel@body' }, { ...r.s, behaviour: 'http500' }, { ...r.s, tool: 'take_screenshotx' }]) {
+  for (const s of [{ ...r.s, mode: 'cancel@elsewhere' }, { ...r.s, behaviour: 'http500' }, { ...r.s, tool: 'take_screenshotx' }]) {
     assert.ok(!RULE_INDEX.has(scenarioKey(s, r.b)) || RULE_INDEX.get(scenarioKey(s, r.b)).rule !== 'GUIDANCE', JSON.stringify(s).slice(0, 120));
   }
 });

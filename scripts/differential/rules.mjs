@@ -93,6 +93,10 @@ export function targetBodyAwaited(role, behaviour) {
 }
 // stdin EOF drains like base: these modes are expected to behave like none.
 const NONE_LIKE = ['none', 'eof@request', 'eof@body'];
+// A cancel is not acted on here (as on base): for request ids 0 and "" the SDK
+// cannot cancel at all and both servers answer, so guidance applies there too
+// (for other ids neither answers: SAME before any rule is consulted).
+const GUIDANCE_MODES = [...NONE_LIKE, 'cancel@request', 'cancel@body'];
 
 export const toolVariant = (s) => `${s.tool}${s.variant ? `[${s.variant}]` : ''}`;
 export const roleOf = (s) => (ROLES[toolVariant(s)] || {})[s.target] || '?';
@@ -120,12 +124,12 @@ function buildRows() {
   for (const [tv, roles] of Object.entries(ROLES)) {
     for (const [, role] of Object.entries(roles)) {
       if (role === 'download GET') continue;
-      add('GUIDANCE', tv, role, 'http500-always', NONE_LIKE, 'error', { status: 500 });
+      add('GUIDANCE', tv, role, 'http500-always', GUIDANCE_MODES, 'error', { status: 500 });
     }
   }
   // A 401 carrying the user's ElevenLabs key is final (no retry, as on base),
   // so its 401 is the final status; every other tool retries into the stall.
-  add('GUIDANCE', 'list_elevenlabs_voices', 'GET', 'http401-then-stalled-headers', NONE_LIKE, 'error', { status: 401 });
+  add('GUIDANCE', 'list_elevenlabs_voices', 'GET', 'http401-then-stalled-headers', GUIDANCE_MODES, 'error', { status: 401 });
   return rows;
 }
 
