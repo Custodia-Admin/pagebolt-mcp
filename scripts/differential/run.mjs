@@ -43,7 +43,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { RULES, BEHAVIOURS, HAS_BODY, MODES } from './rules.mjs';
+import { RULES, BEHAVIOURS, MODES, ROLES, targetBodyAwaited } from './rules.mjs';
 import { classify, classifySize, reqKey } from './classify.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -172,7 +172,8 @@ const TOOLS = [
 ];
 // What the stub does with the TARGET request (all other requests: normal):
 // BEHAVIOURS in rules.mjs. Modes: none | cancel/eof when the target request
-// arrives (@request) | after its headers (@body), @body only where HAS_BODY.
+// arrives (@request) | after its headers (@body), @body only where the tool
+// waits for that body (rules.mjs targetBodyAwaited).
 const LONG_ID = 'L'.repeat(512);
 const IDS = QUICK ? [1, ''] : [0, '', 1, LONG_ID];
 const idLabel = (id) => (id === LONG_ID ? 'long' : JSON.stringify(id));
@@ -183,7 +184,8 @@ function buildMatrix() {
     for (const target of t.targets || [1]) {
       for (const behaviour of BEHAVIOURS) {
         for (const mode of MODES) {
-          if (mode.endsWith('@body') && !HAS_BODY.has(behaviour)) continue;
+          const role = ROLES[`${t.tool}${t.variant ? `[${t.variant}]` : ''}`][target];
+          if (mode.endsWith('@body') && !targetBodyAwaited(role, behaviour)) continue;
           for (const id of IDS) {
             const name = `${t.tool}${t.variant ? `[${t.variant}]` : ''} req#${target} ${behaviour} ${mode} id=${idLabel(id)}`;
             if (FILTER && !FILTER.test(name)) continue;
@@ -402,7 +404,9 @@ async function runImpl(implName, scn) {
     } else {
       const fired = await Promise.race([triggeredP.then(() => true), srv.waitFor(srv.isResponse(scn.id), LIMIT_MS).then(() => false)]);
       if (!fired) {
-        rec.notes.push('trigger point never reached');
+        // Answered before the trigger point: no cancel / EOF was sent.
+        rec.notes.push('answered before the trigger point');
+        rec.answeredBeforeTrigger = true;
         release();
         response = srv.messages.find(srv.isResponse(scn.id)) || null;
         rec.exitMs = await srv.eofAndWaitExit(EXIT_WAIT_MS);

@@ -63,6 +63,27 @@ export const BEHAVIOURS = ['normal', 'http400', 'http500', 'http500-always', 'ht
 // Behaviours whose target answer has a body (so a trigger "@body" exists).
 export const HAS_BODY = new Set(['normal', 'http400', 'http500', 'http500-always', 'http401-then-stalled-headers', 'http429', 'http429-retry-after', 'accepted-no-job-id', 'http503-stalled-body', 'stalled-body', 'slow-body']);
 export const MODES = ['none', 'cancel@request', 'cancel@body', 'eof@request', 'eof@body'];
+
+/**
+ * Does the tool wait for the TARGET response's body? Only then does an "@body"
+ * trigger (cancel / EOF while that body is arriving) exist; otherwise the tool
+ * has moved on (or answered) before the trigger and the cancel races its
+ * answer by design (MCP lets a response cross a cancel), on base and HEAD
+ * alike. Not awaited, on both servers: a retryable status (429, 503: the body
+ * is discarded and the request retried at once), a non-2xx hosted-video
+ * download (not read: the hosted URL is returned), and a 2xx DELETE
+ * (destroy_session never reads it). Those tuples get no @body modes; their
+ * @request modes (the request held before any header) still run.
+ */
+const RETRY_DISCARDS = new Set(['http429', 'http429-retry-after', 'http503-stalled-body']);
+const NON_2XX = new Set(['http400', 'http500', 'http500-always', 'http401-then-stalled-headers', 'http429', 'http429-retry-after', 'http503-stalled-body']);
+export function targetBodyAwaited(role, behaviour) {
+  if (!HAS_BODY.has(behaviour)) return false;
+  if (role === 'download GET') return !NON_2XX.has(behaviour);
+  if (RETRY_DISCARDS.has(behaviour)) return false;
+  if (role === 'DELETE') return NON_2XX.has(behaviour);
+  return true;
+}
 // stdin EOF drains like base: these modes are expected to behave like none.
 const NONE_LIKE = ['none', 'eof@request', 'eof@body'];
 const CANCEL_MODES = ['cancel@request', 'cancel@body'];
