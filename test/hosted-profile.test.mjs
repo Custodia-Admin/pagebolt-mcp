@@ -32,6 +32,58 @@ test('1: hosted tools/list: no saveTo, async, pollTimeoutMs, session_id or eleve
   });
 });
 
+// Review round 1, MUST 3: nested objects are strict too (export_sequence
+// accepted audioGuide.elevenlabs.apiKey and stripped it silently).
+/**
+ * Walk the registered zod input schemas (the JSON Schema cannot tell a
+ * stripping object from a strict one: both print additionalProperties:false).
+ * Returns every object that is not strict. Passthrough objects are listed
+ * separately (allowed only for the cookie object, forwarded as in stdio).
+ */
+function nonStrict(schema, path, out) {
+  if (!schema || !schema._def) return out;
+  const d = schema._def;
+  switch (d.typeName) {
+    case 'ZodObject':
+      if (d.unknownKeys === 'passthrough') out.passthrough.push(path);
+      else if (d.unknownKeys !== 'strict') out.loose.push(path);
+      for (const [k, v] of Object.entries(d.shape())) nonStrict(v, `${path}.${k}`, out);
+      return out;
+    case 'ZodOptional': case 'ZodNullable': case 'ZodDefault': return nonStrict(d.innerType, path, out);
+    case 'ZodArray': return nonStrict(d.type, `${path}[]`, out);
+    case 'ZodUnion': d.options.forEach((o, i) => nonStrict(o, `${path}|${i}`, out)); return out;
+    case 'ZodRecord': return nonStrict(d.valueType, `${path}{}`, out);
+    case 'ZodEffects': return nonStrict(d.schema, path, out);
+    default: return out;
+  }
+}
+
+test('1: every nested object in every hosted input schema is strict (only the cookie object passes extra fields through)', () => {
+  const srv = createPageboltServer({ apiKey: 'k', mode: 'hosted', fetch: async () => reply({}) });
+  const out = { loose: [], passthrough: [] };
+  for (const [name, tool] of Object.entries(srv._registeredTools)) nonStrict(tool.inputSchema, name, out);
+  assert.deepEqual(out.loose, []);
+  assert.ok(out.passthrough.length > 0);
+  for (const p of out.passthrough) assert.match(p, /\.cookies\[\]\|1$/, `unexpected passthrough object at ${p}`);
+});
+
+for (const [label, name, args] of [
+  ['export_sequence audioGuide.elevenlabs.apiKey', 'export_sequence', { name: 'n', steps: STEPS, save: true, audioGuide: { enabled: true, provider: 'elevenlabs', elevenlabs: { voiceId: 'v1', apiKey: 'sk_el_smuggled' } } }],
+  ['export_sequence audioGuide unknown key', 'export_sequence', { name: 'n', steps: STEPS, save: true, audioGuide: { enabled: true, bogus: 1 } }],
+  ['record_video step unknown key', 'record_video', { steps: [{ action: 'navigate', url: 'https://example.com', saveTo: '/tmp/x' }] }],
+  ['take_screenshot clip unknown key', 'take_screenshot', { url: 'https://example.com', clip: { x: 0, y: 0, width: 10, height: 10, evil: 1 } }],
+  ['run_sequence nested unknown key', 'run_sequence', { steps: [{ action: 'navigate', url: 'https://example.com', bogus: true }, { action: 'screenshot' }] }],
+]) {
+  test(`1: nested strict: ${label} is refused with zero upstream requests`, async () => {
+    await withServer({ handler: stubApi(), requestContext: { elevenLabsKey: 'sk_el_ctx' } }, async (client, calls) => {
+      const r = await client.callTool({ name, arguments: args });
+      assert.equal(r.isError, true, `accepted: ${textOf(r).slice(0, 200)}`);
+      assert.match(textOf(r), /Unrecognized key|Input validation error|Invalid arguments/);
+      assert.equal(calls.length, 0);
+    });
+  });
+}
+
 test('1: the stdio tool list is unchanged by the hosted profile (still has saveTo, async, sessions)', async () => {
   await withServer({ mode: 'stdio', handler: stubApi() }, async (client) => {
     const names = (await client.listTools()).tools.map((t) => t.name);

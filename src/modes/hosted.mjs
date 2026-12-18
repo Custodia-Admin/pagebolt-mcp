@@ -217,6 +217,43 @@ function hostedAudioGuide(original) {
   return withDescription(inner.extend({ elevenlabs, provider }).strict(), original).optional();
 }
 
+/**
+ * Make every object in a schema strict (unknown keys refused, not silently
+ * stripped), recursively through optional / nullable / default / array /
+ * union / record / effects. Descriptions and defaults are kept (the _def is
+ * copied). Objects declared .passthrough() stay open on purpose: today only
+ * the cookie object, whose browser-export extras (hostOnly, storeId, ...) are
+ * forwarded to the API exactly as in stdio.
+ */
+export function deepStrict(schema) {
+  if (!schema || typeof schema !== 'object' || !schema._def) return schema;
+  const def = schema._def;
+  const Ctor = schema.constructor;
+  switch (def.typeName) {
+    case 'ZodObject': {
+      const shape = def.shape();
+      const next = {};
+      for (const [k, v] of Object.entries(shape)) next[k] = deepStrict(v);
+      return new Ctor({ ...def, shape: () => next, unknownKeys: def.unknownKeys === 'passthrough' ? 'passthrough' : 'strict' });
+    }
+    case 'ZodOptional': case 'ZodNullable': case 'ZodDefault': case 'ZodCatch': case 'ZodReadonly': case 'ZodBranded':
+      return new Ctor({ ...def, innerType: deepStrict(def.innerType), ...(def.type ? { type: deepStrict(def.type) } : {}) });
+    case 'ZodArray':
+      return new Ctor({ ...def, type: deepStrict(def.type) });
+    case 'ZodUnion':
+      return new Ctor({ ...def, options: def.options.map(deepStrict) });
+    case 'ZodRecord':
+      return new Ctor({ ...def, valueType: deepStrict(def.valueType) });
+    case 'ZodEffects':
+      return new Ctor({ ...def, schema: deepStrict(def.schema) });
+    case 'ZodDiscriminatedUnion': case 'ZodIntersection': case 'ZodTuple': case 'ZodLazy': case 'ZodPipeline':
+      // Not used by any tool today; refuse to guess rather than leave it loose.
+      throw new Error(`deepStrict: ${def.typeName} is not supported`);
+    default:
+      return schema;
+  }
+}
+
 function stripParams(shape) {
   const out = {};
   for (const [k, v] of Object.entries(shape)) {
@@ -755,7 +792,7 @@ export function hostedProfile(h) {
       name: def.name,
       description: HOSTED_DESCRIPTIONS[def.name] || def.description,
       // Strict: an argument the hosted tool does not define (saveTo, session_id, ...) is refused, not ignored.
-      inputSchema: z.object(shape).strict(),
+      inputSchema: deepStrict(z.object(shape)),
       handler,
     };
   }
