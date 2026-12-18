@@ -1,104 +1,63 @@
-// Unit tests for src/stdio-transport.mjs: line splitting with a size limit and
-// the top-level id scanner used to answer oversized requests. The end-to-end
-// behaviour (real process) is in test/stdio.test.mjs.
+// Unit tests for src/stdio-transport.mjs: line splitting (messages of any
+// size, as on base 31fb519 / SDK 1.26) and the transport lifecycle. The
+// end-to-end behaviour (real process) is in test/stdio.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { BoundedLineReader, TopLevelIdScanner, PageBoltStdioTransport, MAX_MESSAGE_BYTES, API_MAX_TOOL_BODY_BYTES } from '../src/stdio-transport.mjs';
+import * as transportModule from '../src/stdio-transport.mjs';
 
-const scan = (text, chunk = text.length) => {
-  const s = new TopLevelIdScanner();
-  const buf = Buffer.from(text);
-  for (let i = 0; i < buf.length; i += chunk) s.feed(buf.subarray(i, i + chunk));
-  s.finishValue(false);
-  return s.id;
-};
+const { LineReader, PageBoltStdioTransport } = transportModule;
 
-test('limit: 6x the 5 MiB og-image body (every byte as a \\uXXXX escape) plus 1 MiB of envelope', () => {
-  assert.equal(API_MAX_TOOL_BODY_BYTES, 5 * 1024 * 1024);
-  assert.equal(MAX_MESSAGE_BYTES, 31 * 1024 * 1024);
-  // The worst case: every byte of the largest body the API accepts, sent as \u0061.
-  assert.ok(6 * API_MAX_TOOL_BODY_BYTES + 4096 <= MAX_MESSAGE_BYTES);
+test('no message-size limit is exported or enforced (base read messages of any size)', () => {
+  assert.deepEqual(Object.keys(transportModule).sort(), ['LineReader', 'PageBoltStdioTransport']);
 });
 
-test('id scanner: finds only the top-level id, wherever it is, across any chunking', () => {
-  const cases = [
-    ['{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"id":"no"}}', 7],
-    ['{"method":"tools/call","params":{"arguments":{"id":1,"html":"\\"id\\":5"},"_meta":{"id":2}},"jsonrpc":"2.0","id":"req-\\"9\\""}', 'req-"9"'],
-    ['{ "params" : [ {"id": 3} ], "id" : 0 }', 0],
-    ['{"method":"notifications/progress","params":{"id":4}}', undefined],
-    ['{"id":{"x":1},"method":"m"}', undefined],
-    ['{"id":null,"method":"m"}', undefined],
-    // an escaped "id" key is still the id (JSON.parse decodes it)
-    ['{"method":"m","\\u0069d":5}', 5],
-    ['{"method":"m","\\u0069\\u0064":"e"}', 'e'],
-    // long string ids (512 and 5000 characters) are recovered whole
-    [`{"method":"m","params":{},"id":"${'L'.repeat(512)}"}`, 'L'.repeat(512)],
-    [`{"id":"${'M'.repeat(5000)}","method":"m"}`, 'M'.repeat(5000)],
-  ];
-  for (const [text, id] of cases) {
-    for (const chunk of [1, 2, 3, 7, text.length]) {
-      assert.equal(scan(text, chunk), id, `${text} (chunk ${chunk})`);
-    }
-  }
+test('line reader: several messages per chunk, a message split over chunks, CRLF, empty lines', () => {
+  const r = new LineReader();
+  assert.deepEqual(r.push(Buffer.from('{"a":1}\n{"b"')), ['{"a":1}']);
+  assert.deepEqual(r.push(Buffer.from(':2}\r\n\n{"c":3}\n')), ['{"b":2}', '', '{"c":3}']);
 });
 
-test('line reader: several messages per chunk, a message split over chunks, CRLF', () => {
-  const r = new BoundedLineReader(100);
-  assert.deepEqual(r.push(Buffer.from('{"a":1}\n{"b"')), [{ line: '{"a":1}' }]);
-  assert.deepEqual(r.push(Buffer.from(':2}\r\n{"c":3}\n')), [{ line: '{"b":2}' }, { line: '{"c":3}' }]);
-});
-
-test('line reader: an oversized line is skipped (not buffered), reported with its id, and the next line is read normally', () => {
-  const r = new BoundedLineReader(64);
-  const big = `{"method":"tools/call","params":{"html":"${'x'.repeat(500)}"},"jsonrpc":"2.0","id":42}`;
-  const events = [];
-  const all = Buffer.from(`${big}\n{"jsonrpc":"2.0","id":43,"method":"ping"}\n`);
-  for (let i = 0; i < all.length; i += 10) {
-    events.push(...r.push(all.subarray(i, i + 10)));
-    assert.ok(r.size <= 64, 'never buffers more than the limit');
-  }
-  assert.deepEqual(events, [
-    { oversized: { id: 42, bytes: Buffer.byteLength(big) } },
-    { line: '{"jsonrpc":"2.0","id":43,"method":"ping"}' },
-  ]);
-});
-
-test('line reader: a line of exactly the limit is accepted', () => {
-  const r = new BoundedLineReader(10);
-  assert.deepEqual(r.push(Buffer.from('0123456789\n01234567890\n')), [
-    { line: '0123456789' },
-    { oversized: { id: undefined, bytes: 11 } },
-  ]);
+test('line reader: a multi-byte character split across chunks is decoded whole', () => {
+  const r = new LineReader();
+  const buf = Buffer.from('{"t":"é€😀"}\n');
+  const out = [];
+  for (let i = 0; i < buf.length; i++) out.push(...r.push(buf.subarray(i, i + 1)));
+  assert.deepEqual(out, ['{"t":"é€😀"}']);
 });
 
 /** A transport on in-memory streams; returns it plus the lines written to "stdout". */
-async function memTransport(opts) {
+async function memTransport() {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const out = [];
   stdout.on('data', (d) => { for (const l of String(d).split('\n')) if (l) out.push(JSON.parse(l)); });
-  const t = new PageBoltStdioTransport(stdin, stdout, opts);
+  const t = new PageBoltStdioTransport(stdin, stdout);
   const got = [];
+  const errors = [];
   t.onmessage = (m) => got.push(m);
-  t.onerror = () => {};
+  t.onerror = (e) => errors.push(e);
   await t.start();
-  return { t, stdin, stdout, out, got };
+  return { t, stdin, stdout, out, got, errors };
 }
 
-test('transport: an oversized request always gets an answer (its id when recoverable, otherwise id null); a notification never does', async () => {
-  const { stdin, out, got } = await memTransport({ maxMessageBytes: 100 });
-  const pad = 'x'.repeat(200);
-  stdin.write(`{"jsonrpc":"2.0","method":"tools/call","params":{"h":"${pad}"},"id":"${'L'.repeat(512)}"}\n`);
-  stdin.write(`{"jsonrpc":"2.0","method":"tools/call","params":{"h":"${pad}"},"\\u0069d":9}\n`);
-  stdin.write(`{"jsonrpc":"2.0","method":"tools/call","params":{"h":"${pad}"},"id":{"x":1}}\n`);
-  stdin.write(`{"jsonrpc":"2.0","method":"tools/call","params":{"h":"${pad}"},"id":"${'Z'.repeat(70 * 1024)}"}\n`);
-  stdin.write(`not json at all ${pad}\n`);
-  stdin.write(`{"jsonrpc":"2.0","method":"notifications/progress","params":{"h":"${pad}"}}\n`);
-  stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+test('transport: a 40 MiB message in 64 KiB chunks is delivered whole, then the next one', async () => {
+  const { stdin, got, out } = await memTransport();
+  const big = Buffer.from(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"x","arguments":{"html":"${'a'.repeat(40 * 1024 * 1024)}"}}}\n{"jsonrpc":"2.0","id":8,"method":"ping"}\n`);
+  for (let i = 0; i < big.length; i += 65536) stdin.write(big.subarray(i, i + 65536));
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(out.map((m) => [m.id, m.error && m.error.code]), [['L'.repeat(512), -32600], [9, -32600], [null, -32600], [null, -32600], [null, -32600]]);
-  assert.deepEqual(got.map((m) => m.id), [1], 'the next message is still delivered');
+  assert.deepEqual(got.map((m) => m.id), [7, 8]);
+  assert.equal(got[0].params.arguments.html.length, 40 * 1024 * 1024);
+  assert.deepEqual(out, [], 'nothing is answered by the transport itself');
+});
+
+test('transport: a line that is not a JSON-RPC message is reported and skipped (as SDK 1.26 did); the next is delivered', async () => {
+  const { stdin, got, errors, out } = await memTransport();
+  stdin.write('not json at all\n{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(got.map((m) => m.id), [1]);
+  assert.equal(errors.length, 1);
+  assert.deepEqual(out, []);
 });
 
 test('transport lifecycle: close() settles a send that is waiting for drain', async () => {
