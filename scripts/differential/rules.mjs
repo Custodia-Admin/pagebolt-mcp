@@ -12,13 +12,17 @@
 // EOF (answer, exit, responses left connected) are invariants no rule can
 // waive.
 //
-// This branch (PR A) has ONE rule: GUIDANCE. Cancellation and the accepted-
-// enqueue rule belong to the cancel/no-resubmit change (PR B); here every
-// cancel@* scenario must be SAME as base (the cancel is not acted on, as in
-// 1.17.1), and so must every accepted-enqueue scenario (base's sync fallback).
+// This branch (PR B, stacked on PR A) has three rules: GUIDANCE (PR A),
+// CANCEL and ACCEPTED_NO_RESUBMIT. Both new rules are exact: a cancelled call
+// sends exactly base's first `target` requests (the stub holds the target's
+// answer until the server closes it, so there is no grace window), and an
+// accepted enqueue is a documented difference only where base's own record
+// shows the second, synchronous POST it avoids.
 
 export const RULES = {
   GUIDANCE: 'HEAD appends exactly one "How to fix:" text item to an error result whose final PageBolt HTTP status is 401/402/403/429/500-599 (no server hint, not an ElevenLabs refusal). Base content is unchanged and first; same requests, same files. The appended text is computed by the harness from the scripted status, which must equal the status in base content[0].',
+  CANCEL: 'HEAD honours notifications/cancelled for every request id (including 0 and ""): it stops at once. HEAD sends no answer, writes no file, and its requests are exactly base\'s first T requests, T = the target request, whose answer the stub holds until the server closes it (no grace window). Base 31fb519 ignores the cancel and keeps working (for ids 0 and "" it also answers).',
+  ACCEPTED_NO_RESUBMIT: 'record_video async, enqueue POST (request 1) answered 2xx (its own answer, not a redirect\'s) whose body then failed (undici\'s own 300 s body timeout: "terminated") or carried no job id: base fell back to a synchronous render, a second POST to /api/v1/video with a different body (checked in base\'s record) and a second billable video. HEAD sends exactly that one POST and returns one isError text naming the 2xx and that nothing was resent. No file.',
 };
 
 // Exact guidance texts (src/index.mjs apiErrorGuidance), for the stub's error
@@ -34,8 +38,6 @@ export function guidanceText(status) {
   throw new Error(`no guidance text in the table for HTTP ${status}`);
 }
 
-// The text PR B returns for an accepted enqueue it does not resend. Not a rule
-// on this branch: the mutation test uses it to prove such an answer is a DIFF.
 export function acceptedText(reason) {
   return `Video recording error: PageBolt API error: PageBolt accepted the request (HTTP 202) but ${reason}. ` +
     'The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again.';
@@ -93,6 +95,8 @@ export function targetBodyAwaited(role, behaviour) {
 }
 // stdin EOF drains like base: these modes are expected to behave like none.
 const NONE_LIKE = ['none', 'eof@request', 'eof@body'];
+const CANCEL_MODES = ['cancel@request', 'cancel@body'];
+const BASE_CLASSES = ['ok', 'error', 'rpc-error', 'none'];
 
 export const toolVariant = (s) => `${s.tool}${s.variant ? `[${s.variant}]` : ''}`;
 export const roleOf = (s) => (ROLES[toolVariant(s)] || {})[s.target] || '?';
@@ -126,6 +130,19 @@ function buildRows() {
   // A 401 carrying the user's ElevenLabs key is final (no retry, as on base),
   // so its 401 is the final status; every other tool retries into the stall.
   add('GUIDANCE', 'list_elevenlabs_voices', 'GET', 'http401-then-stalled-headers', NONE_LIKE, 'error', { status: 401 });
+  // CANCEL: every cancel scenario, whatever base did.
+  for (const [tv, roles] of Object.entries(ROLES)) {
+    for (const role of Object.values(roles)) {
+      for (const behaviour of BEHAVIOURS) {
+        for (const baseClass of BASE_CLASSES) add('CANCEL', tv, role, behaviour, CANCEL_MODES, baseClass);
+      }
+    }
+  }
+  // ACCEPTED_NO_RESUBMIT: record_video async enqueue answered 2xx (its own answer) only.
+  for (const tv of ['record_video[async]', 'record_video[async+download]']) {
+    add('ACCEPTED_NO_RESUBMIT', tv, 'enqueue POST', 'accepted-no-job-id', NONE_LIKE, 'ok', { reason: 'its answer had no job id' });
+    add('ACCEPTED_NO_RESUBMIT', tv, 'enqueue POST', 'stalled-body', NONE_LIKE, 'ok', { reason: 'its response body could not be read (terminated)' });
+  }
   return rows;
 }
 

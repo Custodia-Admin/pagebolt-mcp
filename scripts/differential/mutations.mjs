@@ -9,11 +9,12 @@
 //   the reviewer's four (round 3); an extra or changed non-GET request; a file
 //   dropped, added or changed; isError flipped; a one-byte content change;
 //   guidance with the wrong status or on a local error / success; fewer
-//   requests (with or without a cancel: this branch does not act on cancels);
-//   a non-zero exit or a signal; a response left connected; and each rule's
-//   HEAD delta transplanted onto every recorded scenario outside its tuple,
-//   including PR B's CANCEL and ACCEPTED_NO_RESUBMIT behaviour, which has no
-//   rule on this branch at all.
+//   requests; a non-zero exit or a signal; a response left connected; an
+//   extra request a few ms after a cancel (the old 15 ms grace window); and
+//   each rule's HEAD delta transplanted onto every recorded scenario outside
+//   its tuple. BASE mutants (base's record changed, HEAD's kept): an accepted
+//   enqueue row whose base record lacks the second, synchronous POST must not
+//   be DOCUMENTED.
 import { RULE_INDEX, scenarioKey, guidanceText, acceptedText } from './rules.mjs';
 import { reqKey } from './classify.mjs';
 
@@ -84,6 +85,12 @@ const OPERATORS = [
   }],
   ['fewer requests', ({ h }) => h.requests.length > 0, ({ h }) => ({ ...clone(h), requests: h.requests.slice(0, -1) })],
   ['a response left connected after the answer', () => true, ({ h }) => ({ ...clone(h), openAfterAnswer: [...(h.openAfterAnswer || []), 'GET /extra'] })],
+  ['extra request 5 ms after the cancel (grace window)', ({ s, h }) => s.mode.startsWith('cancel') && h.triggeredAt != null, ({ s, b, h }) => {
+    const m = clone(h);
+    const next = b.requests[s.target] || b.requests[s.target - 1] || { method: 'POST', path: '/api/v1/video', hash: 'retry' };
+    m.requests.push({ ...clone(next), at: h.triggeredAt + 5 });
+    return m;
+  }],
   ['non-zero exit code', () => true, ({ h }) => ({ ...clone(h), exit: { code: 1, signal: null } })],
   ['killed by a signal', () => true, ({ h }) => ({ ...clone(h), exit: { code: null, signal: 'SIGKILL' } })],
   ['never exited', () => true, ({ h }) => ({ ...clone(h), exit: null, exitMs: null })],
@@ -119,7 +126,7 @@ const REVIEWER = [
   }],
 ];
 
-/** Each rule's HEAD delta (GUIDANCE here; CANCEL / ACCEPTED_NO_RESUBMIT are PR B's), from the scenario and base's record. */
+/** Each rule's HEAD delta, as a function of the scenario and base's record. */
 const DELTAS = {
   GUIDANCE: ({ b, h }) => {
     const m = clone(h);
@@ -140,6 +147,22 @@ const DELTAS = {
   }),
 };
 
+/** Base-record mutants: [name, applies(row), mutate(row) -> new BASE record]. */
+const BASE_OPERATORS = [
+  ['base record without its second (sync) POST', ({ b }) => b.requests.filter((q) => q.method !== 'GET').length >= 2, ({ b }) => {
+    const m = clone(b);
+    const i = m.requests.findIndex((q, k) => q.method !== 'GET' && k > m.requests.findIndex((x) => x.method !== 'GET'));
+    m.requests.splice(i, 1);
+    return m;
+  }],
+  ['base record whose second POST repeats the first body', ({ b }) => b.requests.filter((q) => q.method !== 'GET').length >= 2, ({ b }) => {
+    const m = clone(b);
+    const non = m.requests.filter((q) => q.method !== 'GET');
+    non[1].hash = non[0].hash;
+    return m;
+  }],
+];
+
 /** All mutants of the recorded rows: [{ name, s, b, h }]. */
 export function mutants(rows) {
   const out = [];
@@ -151,6 +174,13 @@ export function mutants(rows) {
   for (const row of rows) {
     for (const [name, applies, mutate] of OPERATORS) if (applies(row)) push(name, row, mutate(row));
     for (const [name, re, mutate] of REVIEWER) if (re.test(row.s.name)) push(name, row, mutate(row));
+    // Base mutants only where a rule documented the row: elsewhere a changed
+    // base record is simply a different (SAME or DIFF) comparison.
+    if (row.status === 'DOCUMENTED') {
+      for (const [name, applies, mutate] of BASE_OPERATORS) {
+        if (applies(row)) out.push({ name: `${name} @ ${row.s.name}`, s: row.s, b: mutate(row), h: row.h });
+      }
+    }
     const own = RULE_INDEX.get(scenarioKey(row.s, row.b));
     for (const [rule, delta] of Object.entries(DELTAS)) {
       if (own && own.rule === rule) continue; // inside the rule's tuple

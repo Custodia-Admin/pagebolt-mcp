@@ -1,5 +1,5 @@
 // Unit tests for src/stdio-transport.mjs: line splitting (messages of any
-// size, as on base 31fb519 / SDK 1.26) and its SDK 1.26 lifecycle. The
+// size, as on base 31fb519 / SDK 1.26) and the transport lifecycle. The
 // end-to-end behaviour (real process) is in test/stdio.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -107,20 +107,83 @@ test('transport: every chunking of a message stream gives what the SDK ReadBuffe
   }
 });
 
-test('transport lifecycle is SDK 1.26\'s: no stdin end handler and no stdout error handler of its own; close() unhooks stdin', async () => {
+test('transport lifecycle: close() settles a send that is waiting for drain', async () => {
   const stdin = new PassThrough();
-  const stdout = new PassThrough();
+  const stdout = new PassThrough({ highWaterMark: 16 }); // nobody reads it: write() returns false
   const t = new PageBoltStdioTransport(stdin, stdout);
+  t.onerror = () => {};
   let closed = 0;
   t.onclose = () => { closed++; };
   await t.start();
-  assert.equal(stdin.listenerCount('end'), 0);
-  assert.equal(stdout.listenerCount('error'), 0);
-  assert.equal(stdin.listenerCount('data'), 1);
-  assert.equal(stdin.listenerCount('error'), 1);
-  await assert.rejects(t.start(), /already started/);
+  let settled = false;
+  const pending = t.send({ jsonrpc: '2.0', id: 1, result: { pad: 'x'.repeat(1000) } }).then(() => { settled = true; }, () => { settled = true; });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(settled, false, 'the write is waiting for drain');
   await t.close();
-  assert.equal(stdin.listenerCount('data'), 0);
-  assert.equal(stdin.listenerCount('error'), 0);
+  await Promise.race([pending, new Promise((r) => setTimeout(r, 500))]);
+  assert.equal(settled, true, 'close() must settle the pending send');
+  await t.close();
+  assert.equal(closed, 1, 'onclose fires once');
+});
+
+test('transport lifecycle: stdin EOF with nothing in flight closes the transport', async () => {
+  const stdin = new PassThrough();
+  const t = new PageBoltStdioTransport(stdin, new PassThrough());
+  let closed = 0;
+  t.onclose = () => { closed++; };
+  await t.start();
+  stdin.end();
+  await new Promise((r) => setTimeout(r, 20));
   assert.equal(closed, 1);
+});
+
+test('transport lifecycle: stdin EOF drains: in-flight requests are answered, then the transport closes', async () => {
+  const { t, stdin, out, got } = await memTransport();
+  let closed = 0;
+  t.onclose = () => { closed++; };
+  stdin.write('{"jsonrpc":"2.0","id":0,"method":"tools/call","params":{}}\n{"jsonrpc":"2.0","id":"","method":"ping"}\n{"jsonrpc":"2.0","id":5,"method":"ping"}\n');
+  stdin.end('{"jsonrpc":"2.0","id":6,"method":"ping"}'); // no newline before EOF: never read (as on base)
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(got.map((m) => m.id), [0, '', 5]);
+  assert.equal(closed, 0, 'not closed while requests are in flight');
+  // A notification for another id and a server->client request do not count.
+  await t.send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: 1, progress: 1 } });
+  await t.send({ jsonrpc: '2.0', id: 99, result: {} }); // not a request it received
+  await t.send({ jsonrpc: '2.0', id: 0, result: { content: [] } });
+  await t.send({ jsonrpc: '2.0', id: '', result: {} });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(closed, 0, 'id 5 is still in flight');
+  await t.send({ jsonrpc: '2.0', id: 5, error: { code: -32603, message: 'x' } });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(closed, 1, 'closed once the last in-flight request is answered');
+  assert.deepEqual(out.filter((m) => 'result' in m || 'error' in m).map((m) => m.id), [99, 0, '', 5], 'every answer was written');
+});
+
+test('transport lifecycle: after stdin EOF a cancelled request is not waited for', async () => {
+  const { t, stdin } = await memTransport();
+  let closed = 0;
+  t.onclose = () => { closed++; };
+  stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{}}\n');
+  stdin.end('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}\n');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(closed, 0, 'id 2 is still in flight');
+  await t.send({ jsonrpc: '2.0', id: 2, result: {} });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(closed, 1);
+});
+
+test('transport lifecycle: an error on stdout (EPIPE) is reported and closes the transport, without throwing', async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const t = new PageBoltStdioTransport(stdin, stdout);
+  const errors = [];
+  t.onerror = (e) => errors.push(e);
+  let closed = 0;
+  t.onclose = () => { closed++; };
+  await t.start();
+  stdout.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(closed, 1);
+  assert.ok(errors.some((e) => e.code === 'EPIPE'));
+  await t.send({ jsonrpc: '2.0', id: 2, result: {} }); // after close: settles, never throws
 });

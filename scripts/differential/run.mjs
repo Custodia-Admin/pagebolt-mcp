@@ -22,12 +22,13 @@
 // Then classify.mjs (pure) decides SAME, DOCUMENTED (one EXACT row of the
 // table in rules.mjs, which states the complete HEAD result), DIFF, INVARIANT
 // (HEAD broke a rule no row waives: its non-GET requests must be a prefix of
-// base's; at stdin EOF it answers, exits and closes responses whenever base
-// did; it exits with code 0 and no signal) or INVALID (the scripted trigger
-// never happened on base, so the scenario proved nothing). A cancel is not
-// acted on (as on base): cancel@* scenarios must be SAME. A first-pass
-// failure is kept even if a re-run passes (the re-runs are reported as
-// evidence only).
+// base's; after a cancel no request past the target, no file and no answer;
+// at stdin EOF it answers the call in flight and exits with code 0, no
+// signal; no response left connected) or INVALID (the scripted trigger never
+// happened on base, so the scenario proved nothing). A cancelled target's
+// answer is held until the server closes it (max 1 s real), so the CANCEL
+// rule is exact. A first-pass failure is kept even if a re-run passes (the
+// re-runs are reported as evidence only).
 //
 // Options: --quick (ids 1 and '' only), --filter <regex on scenario name>,
 //   --concurrency N (default 8), --sizes-only, --no-sizes,

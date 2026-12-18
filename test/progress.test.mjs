@@ -1,5 +1,4 @@
-// Progress notifications for long-running calls (notifications only: the
-// requests and their timing stay those of 1.17.1).
+// Progress notifications and cancellation for long-running calls.
 // Short intervals come from the PAGEBOLT_MCP_POLL_INTERVAL_MS /
 // PAGEBOLT_MCP_PROGRESS_INTERVAL_MS test hooks (defaults: 2 s poll, 5 s heartbeat).
 import test from 'node:test';
@@ -53,28 +52,41 @@ test('no progressToken: no notifications, same result', async () => {
   assert.equal(notified, 0);
 });
 
-test('a cancel stops the progress notifications; the call itself runs on as in 1.17.1 (no answer is sent)', async () => {
+test('cancelling record_video stops polling right away (no further PageBolt calls)', async () => {
   const controller = new AbortController();
-  const progress = [];
   let polls = 0;
-  let progressAtCancel = -1;
+  let pollsAtCancel = -1;
   await withClient((call) => {
     if (call.url.endsWith('/api/v1/video')) return jsonResponse({ job_id: 'job_c', status: 'queued' }, { status: 202 });
     polls++;
-    if (polls === 3) { progressAtCancel = progress.length; controller.abort('user pressed stop'); }
-    return jsonResponse({ id: 'job_c', status: polls < 6 ? 'processing' : 'completed', output: { format: 'mp4', url: 'https://pagebolt.dev/v/job_c' } });
-  }, async (client) => {
+    if (polls === 3) { pollsAtCancel = polls; controller.abort('user pressed stop'); }
+    return jsonResponse({ id: 'job_c', status: 'processing' });
+  }, async (client, calls) => {
     await assert.rejects(
-      client.callTool({ name: 'record_video', arguments: { steps: NAV } }, undefined, {
-        signal: controller.signal,
-        onprogress: (p) => progress.push(p),
-      }),
+      client.callTool({ name: 'record_video', arguments: { steps: NAV } }, undefined, { signal: controller.signal }),
       (err) => /user pressed stop|abort/i.test(String(err && (err.message || err))),
     );
-    await wait(300);
-    assert.equal(polls, 6, 'polling goes on to completion, as on 1.17.1 (cancel support is a separate change)');
-    assert.equal(progress.length, progressAtCancel, 'no progress notification after the cancel');
+    await wait(200); // ten poll intervals: nothing more may be requested
+    assert.equal(polls, pollsAtCancel, 'polling must stop after cancellation');
+    assert.ok(calls.every((c) => !c.url.includes('/cancel') && c.method !== 'DELETE'), 'no job-cancel endpoint exists to call');
   });
+});
+
+test('cancelling aborts an in-flight PageBolt request (the fetch signal fires)', async () => {
+  const controller = new AbortController();
+  let seenSignal;
+  await withClient((call) => {
+    seenSignal = call.signal;
+    return new Promise((resolve, reject) => {
+      call.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      setTimeout(() => controller.abort('stop'), 30);
+    });
+  }, async (client, calls) => {
+    await assert.rejects(client.callTool({ name: 'act_on_page', arguments: { url: 'https://example.com', goal: 'Find pricing' } }, undefined, { signal: controller.signal }));
+    await wait(1300); // longer than the 1 s network-error retry delay
+    assert.equal(calls.length, 1, 'a cancelled request is not retried');
+  });
+  assert.equal(seenSignal.aborted, true);
 });
 
 test('a slow single request sends keep-alive progress (heartbeat) while it runs', async () => {
