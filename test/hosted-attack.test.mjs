@@ -31,6 +31,9 @@ import { createPageboltServer } from '../src/server.mjs';
 import { withServer, stubApi, reply, HOSTED_CALLS, HOSTED_KEY, textOf } from './helpers/hosted.mjs';
 
 const MODE = process.env.PAGEBOLT_ATTACK_MODE || 'hosted';
+// The permission model is `--experimental-permission` on Node 20 and
+// `--permission` from Node 22 (CI runs 20 and 22; both deny fs writes the same way).
+const PERMISSION_FLAG = Number(process.versions.node.split('.')[0]) < 22 ? '--experimental-permission' : '--permission';
 const SERVER_URL = pathToFileURL(fileURLToPath(new URL('../src/server.mjs', import.meta.url))).href;
 const HELPERS_URL = pathToFileURL(fileURLToPath(new URL('./helpers/hosted.mjs', import.meta.url))).href;
 
@@ -80,7 +83,7 @@ test(`A2 [${MODE}]: under node --permission (no fs-write grant) every tool compl
     process.stdout.write(JSON.stringify({ attempts, failed, permission: !!(process.permission && !process.permission.has('fs.write')) }));
   `);
   try {
-    const r = spawnSync(process.execPath, ['--permission', '--allow-fs-read=*', script], {
+    const r = spawnSync(process.execPath, [PERMISSION_FLAG, '--allow-fs-read=*', script], {
       cwd: work, encoding: 'utf8', timeout: 60_000,
       env: { PATH: process.env.PATH, PAGEBOLT_MCP_POLL_INTERVAL_MS: '10', ELEVENLABS_API_KEY: 'sk_el_test' },
     });

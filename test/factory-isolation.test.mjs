@@ -92,6 +92,10 @@ test('factory: importing pagebolt-mcp/server reads no env, connects nothing, reg
     const before = EVENTS.map((e) => process.listenerCount(e));
     const handlesBefore = process.getActiveResourcesInfo().length;
     const mod = await import('pagebolt-mcp/server');
+    // One more event-loop turn: Node 20 still lists the CloseReq of a file the
+    // loader just closed (the SDK import alone shows it); it is gone on the next
+    // turn. Anything that stays (timer, socket, stdin) is still counted.
+    await new Promise((r) => setImmediate(r));
     const after = EVENTS.map((e) => process.listenerCount(e));
     process.env = realEnv;
     const out = {
@@ -99,6 +103,8 @@ test('factory: importing pagebolt-mcp/server reads no env, connects nothing, reg
       listenersChanged: EVENTS.filter((e, i) => before[i] !== after[i]),
       exports: Object.keys(mod).sort(),
       newHandles: process.getActiveResourcesInfo().length - handlesBefore,
+      // Control: the same measurement does see a handle that stays (a timer).
+      probeSeesTimer: (() => { const t = setTimeout(() => {}, 60_000); const n = process.getActiveResourcesInfo().length - handlesBefore; clearTimeout(t); return n >= 1; })(),
       stdinListeners: process.stdin.listenerCount('data') + process.stdin.listenerCount('readable'),
     };
     process.stdout.write(JSON.stringify(out));
@@ -113,6 +119,7 @@ test('factory: importing pagebolt-mcp/server reads no env, connects nothing, reg
   assert.deepEqual(out.listenersChanged, [], 'importing pagebolt-mcp/server registered process handlers');
   assert.equal(out.stdinListeners, 0, 'importing pagebolt-mcp/server started reading stdin');
   assert.ok(out.newHandles <= 0, `importing pagebolt-mcp/server left ${out.newHandles} active handle(s)`);
+  assert.equal(out.probeSeesTimer, true, 'the handle probe must detect a handle that stays');
   assert.ok(out.exports.includes('createPageboltServer'));
   // The process exited by itself (status 0 above, within the timeout): no transport, timer or socket was left open.
 });
