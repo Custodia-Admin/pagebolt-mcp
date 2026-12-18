@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Hosted MCP: video status checks respect the wait limit even on retries. The minimum message budget is now 96 KiB so clients can discover every tool. Fitting reference documents and error messages are no longer shortened to reserve space for optional guidance.
+
 ### Differences for existing callers
 
 Compared with 1.17.1 over real stdio (differential harness, `npm run test:differential`; real MCP SDK client test, `test/sdk-client-e2e.test.mjs`; `test/published-baseline.test.mjs`). "1.17.1" means both the published npm package (commit eeeccbb), installed with SDK 1.26.0 and with 1.32.3, and `main` at 31fb519 (SDK 1.26.0; adds `list_elevenlabs_voices` and ElevenLabs narration). An existing call differs in exactly three ways:

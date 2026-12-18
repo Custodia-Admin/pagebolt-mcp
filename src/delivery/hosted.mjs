@@ -19,17 +19,10 @@ export const SSE_EVENT_LIMIT_BYTES = 1024 * 1024;
 export const SSE_FRAMING_RESERVE_BYTES = 1024;
 /** Highest budget an operator may set (policy.maxMessageBytes): 1 MiB minus framing. */
 export const MAX_MESSAGE_BYTES_CEILING = SSE_EVENT_LIMIT_BYTES - SSE_FRAMING_RESERVE_BYTES;
-/** Lowest budget an operator may set: room for the notes that explain what was withheld. */
-export const MIN_MESSAGE_BYTES = 64 * 1024;
+/** Must carry tools/list including the longest admitted id (SDK regression test). */
+export const MIN_MESSAGE_BYTES = 96 * 1024;
 /** Default budget for one outgoing JSON-RPC message (serialized JSON, UTF-8 bytes). */
 export const DEFAULT_MESSAGE_BYTES = 900_000;
-/**
- * Kept free inside the budget for what runTool may append after the hosted
- * handler: one "How to fix" guidance item on an error (a few hundred bytes
- * plus the base URL; API-supplied billing URLs longer than 2 KiB are dropped
- * by the hosted wrapper first).
- */
-export const GUIDANCE_RESERVE_BYTES = 4096;
 /** A structuredContent string at least this long that also appears in the text is not repeated there. */
 export const DUPLICATE_MIN_CHARS = 1024;
 /** Texts keep at least this many bytes before binary items are considered (or all of it, if smaller). */
@@ -48,7 +41,8 @@ export function messageBytes(result, id) {
 
 /** The decoded size of an image/PDF the default budget can still carry inline (base64 is 4/3). */
 export function inlineCapacityBytes(budget) {
-  return Math.max(0, Math.floor(((budget - GUIDANCE_RESERVE_BYTES - 2048) * 3) / 4));
+  // Absolute upper bound only. fitMessage measures the actual envelope.
+  return Math.floor(budget / 4) * 3;
 }
 
 /** Binary payload of a content item (base64 string) or null. */
@@ -172,7 +166,7 @@ export function truncateFramed(text, maxBytes) {
  * @returns {{ content, structured, isError, withheldBinary, keptBinary, truncatedText }}
  */
 export function fitMessage({ content, structured, isError }, {
-  budget = DEFAULT_MESSAGE_BYTES, reserve = GUIDANCE_RESERVE_BYTES, id = null, binaryProduct = false, textFirst = false, askForLess = '',
+  budget = DEFAULT_MESSAGE_BYTES, reserve = 0, id = null, binaryProduct = false, textFirst = false, askForLess = '',
 } = {}) {
   const limit = budget - reserve;
   const items = content.slice();

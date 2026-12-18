@@ -314,8 +314,11 @@ export function createHttpClient(cfg) {
       return err;
     };
 
+    // A bounded record_video poll owns its retries: each must consume a
+    // poll slot and observe the same start-to-start spacing as a success.
+    const retries = deadline === null ? MAX_RETRIES : 0;
     let lastError;
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
       assertMaySend(ctx, method);
       if (deadline !== null && Date.now() >= deadline) throw budgetError(lastError);
       // Guidance describes the final attempt only: forget an earlier attempt's
@@ -355,6 +358,9 @@ export function createHttpClient(cfg) {
         // Hosted mode never follows a redirect: the key must reach the pinned
         // API origin only (a 3xx is answered as an error below).
         if (policy) init.redirect = 'manual';
+        if (deadline !== null && (attemptMs <= 0 || Date.now() >= deadline || options.dispatch?.() === false)) {
+          throw budgetError(lastError);
+        }
         const res = await doFetch(url, init);
         // The deadline covers the headers only (stdio always; hosted without
         // bodyDeadline and without a wait budget).
@@ -399,7 +405,7 @@ export function createHttpClient(cfg) {
 
         // hosted: policy.retryStatus decides (never for a POST: it may start billable work).
         const statusRetry = policy ? policy.retryStatus(res.status, method) : true;
-        if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES && statusRetry) {
+        if (RETRYABLE_STATUSES.has(res.status) && attempt < retries && statusRetry) {
           reader.abandon(); // this body is discarded: close it now, not after the retry delay
           const retryAfter = parseInt(res.headers.get('retry-after'), 10);
           const delayMs = retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1);
@@ -452,9 +458,12 @@ export function createHttpClient(cfg) {
         const retry = policy
           ? policy.retryAfterError(err, method)
           : !err.finalClientError && !err.message.startsWith('PageBolt API error:');
-        if (attempt < MAX_RETRIES && retry) {
-          // hosted wait budget: a retry that would start at or after it is not made.
-          if (deadline !== null && Date.now() + 1000 * (attempt + 1) >= deadline) throw budgetError(err);
+        if (deadline !== null && (retry || policy.retryStatus(err.status, method))) {
+          throw Object.assign(new Error('Retry job status at the next poll', { cause: err }), {
+            pollRetry: true, retryAfterHeader: err.retryAfterHeader,
+          });
+        }
+        if (attempt < retries && retry) {
           await sleep(1000 * (attempt + 1), cancel);
           continue;
         }
@@ -500,19 +509,8 @@ export function createHttpClient(cfg) {
         cancel: null, controller, release, ctx: null, endpoint: null, method: 'GET',
         deadline: { error: () => new Error(`timed out after ${ms / 1000}s`), disarm: () => clearTimeout(timer) },
       });
-      // The text goes out in one message: a document whose JSON-escaped form
-      // does not fit policy.maxMessageBytes (less 4 KiB of envelope) is refused,
-      // and the caller answers with its embedded fallback.
-      const max = policy.maxMessageBytes > 0 ? policy.maxMessageBytes - 4096 : 0;
-      return {
-        ok: res.ok,
-        status: res.status,
-        text: async () => {
-          const t = await reader.text();
-          if (max && Buffer.byteLength(JSON.stringify(t), 'utf8') > max) throw tooLargeError(max);
-          return t;
-        },
-      };
+      // registerResources measures the complete result with its request id.
+      return { ok: res.ok, status: res.status, text: () => reader.text() };
     } catch (err) {
       clearTimeout(timer);
       release();

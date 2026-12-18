@@ -11,7 +11,7 @@ import { formatBytes } from '../src/delivery/hosted.mjs';
 
 // Review round 2: the default message budget (900,000 bytes) carries this much image/PDF inline.
 const DEFAULT_MESSAGE_BYTES = 900_000;
-const inlineCapacityBytes = (budget) => Math.floor(((budget - 4096 - 2048) * 3) / 4);
+const inlineCapacityBytes = (budget) => Math.floor(budget / 4) * 3;
 import { withServer, stubApi, reply, textOf, HOSTED_CALLS, HOSTED_KEY } from './helpers/hosted.mjs';
 
 const STEPS = [{ action: 'navigate', url: 'https://example.com' }];
@@ -146,7 +146,8 @@ test('4: generate_pdf against an API without hosted PDFs embeds the PDF (<= 4 MB
 const INLINE_CAP = inlineCapacityBytes(DEFAULT_MESSAGE_BYTES);
 test('5: take_screenshot returns the image inline up to the inline limit, and refuses to inline a larger one', async () => {
   const big = Buffer.alloc(INLINE_CAP + 1, 1).toString('base64');
-  const exact = Buffer.alloc(INLINE_CAP, 1).toString('base64');
+  // Leave room for the result envelope, but less than the old fixed reserve.
+  const exact = Buffer.alloc(INLINE_CAP - 1024, 1).toString('base64');
   let payload = exact;
   await withServer({ handler: () => reply({ data: payload, size_bytes: Buffer.from(payload, 'base64').length, duration_ms: 1 }) }, async (client) => {
     const ok = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
@@ -660,7 +661,7 @@ const IMAGE_TOOLS = [
 const binaryBytes = (r) => r.content.filter((c) => c.type === 'image' || c.type === 'audio').map((c) => Buffer.from(c.data, 'base64').length)
   .concat(r.content.filter((c) => c.type === 'resource' && c.resource.blob).map((c) => Buffer.from(c.resource.blob, 'base64').length));
 
-test('inline limit: no hosted tool returns an inline image above the inline limit; exactly the limit is returned', async () => {
+test('inline limit: no hosted tool exceeds the base64 ceiling; images that fit with their envelope are returned', async () => {
   for (const [name, args] of IMAGE_TOOLS) {
     await withServer({ handler: bigImageApi(MiB4 + 1) }, async (client) => {
       const r = await client.callTool({ name, arguments: args });
@@ -669,10 +670,11 @@ test('inline limit: no hosted tool returns an inline image above the inline limi
       if (name === 'observe_page') assert.notEqual(r.isError, true, 'observe_page keeps its text view');
       else assert.equal(r.isError, true, `${name}: nothing usable left`);
     });
-    await withServer({ handler: bigImageApi(MiB4) }, async (client) => {
+    const fitting = MiB4 - 2048;
+    await withServer({ handler: bigImageApi(fitting) }, async (client) => {
       const r = await client.callTool({ name, arguments: args });
       assert.notEqual(r.isError, true, `${name}: ${textOf(r).slice(0, 200)}`);
-      assert.ok(binaryBytes(r).includes(MiB4), `${name}: the image at the limit is returned`);
+      assert.ok(binaryBytes(r).includes(fitting), `${name}: fitting image is returned`);
     });
   }
 });

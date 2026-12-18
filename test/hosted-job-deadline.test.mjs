@@ -6,9 +6,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withServer, reply, textOf } from './helpers/hosted.mjs';
-import { waitForJob } from '../src/modes/hosted.mjs';
+import { hostedHttpPolicy, waitForJob } from '../src/modes/hosted.mjs';
+import { createHttpClient } from '../src/http.mjs';
 
 const STEPS = [{ action: 'navigate', url: 'https://example.com' }];
+
+test('a hosted attempt with no time left never enters fetch', async (t) => {
+  let calls = 0;
+  const { callApi } = createHttpClient({ apiKey: 'test', baseUrl: 'http://api.test', policy: hostedHttpPolicy(), fetch: async () => { calls++; return reply({}); } });
+  let now = 1999;
+  t.mock.method(Date, 'now', () => now++);
+  await assert.rejects(callApi('/api/v1/jobs/example', { deadline: 2000 }), { waitBudget: true });
+  assert.equal(calls, 0);
+});
 
 /**
  * record_video with wait_s against an API whose job GETs answer with
@@ -71,7 +81,7 @@ for (const [label, firstGet] of [
 // A scripted clock: `now` reads a variable, `sleep(ms)` advances it, and each
 // GET takes `getMs[i]` (default 0) of scripted time. No real timers and no
 // tolerance windows: the start times are exact.
-async function scripted({ maxS, getMs = [], statuses = [], offsetMs = 0, pollAfterS = 5, t0 = 0 }) {
+async function scripted({ maxS, getMs = [], statuses = [], offsetMs = 0, pollAfterS = 5, t0 = 0, wake = (ms) => ms }) {
   let t = t0;
   let firstRead = true;
   const starts = [];
@@ -87,7 +97,8 @@ async function scripted({ maxS, getMs = [], statuses = [], offsetMs = 0, pollAft
     maxS,
     pollAfterS,
     now,
-    sleep: async (ms) => { sleeps.push(ms); t += ms; },
+    // wake(ms): how much scripted time a sleep(ms) actually lets pass.
+    sleep: async (ms) => { sleeps.push(ms); t += wake(ms); },
     getJob: async ({ waitS, remainingMs }) => {
       const i = starts.length;
       starts.push(now());
@@ -133,6 +144,35 @@ test('waitForJob wait_s:30: a long poll that held 5 s or more re-polls at once; 
   const short = await scripted({ maxS: 30, getMs: [1200, 4999] });
   assert.deepEqual(short.starts, [0, 5000, 10000, 15000]);
   assert.deepEqual(short.sleeps, [3800, 1, 5000]);
+});
+
+test('waitForJob: a sleep that wakes 1 ms early never lets a GET start early (GETs take 1.25 ms): starts exactly 0 / 5,000 / 10,000 / 15,000', async () => {
+  // Review of #15 (clock.mjs "30 wakes 1ms early" gave 0 / 4,999 / 9,998 / 14,997).
+  // Early by 1 ms; a sleep of 1 ms or less is exact (a real timer never fires before it was set).
+  const early = (ms) => (ms > 1 ? ms - 1 : ms);
+  const r = await scripted({ maxS: 30, getMs: [1.25, 1.25, 1.25, 1.25], wake: early });
+  assert.deepEqual(r.starts, [0, 5000, 10000, 15000]);
+  assert.deepEqual(r.asked.map((a) => a.waitS), [30, 25, 20, 15]);
+  // The same on a fractional clock, and for the 1 s spacing floor.
+  const f = await scripted({ maxS: 30, getMs: [1.25, 1.25, 1.25, 1.25], wake: early, t0: 1234.5678 });
+  assert.deepEqual(f.starts.map((x) => Math.round((x - 1234.5678) * 1e6) / 1e6), [0, 5000, 10000, 15000]);
+  const floor = await scripted({ maxS: 30, pollAfterS: 0, getMs: [1.25, 1.25, 1.25, 1.25], wake: early });
+  assert.deepEqual(floor.starts, [0, 1000, 2000, 3000]);
+});
+
+test('waitForJob: an integer-millisecond timer (Node rounds a sub-ms delay up to 1 ms) never starts a GET before the spacing', async () => {
+  // clock.mjs "30 fractional 1.25ms, integer timer" gave 0 / 4,999.25 / 9,998.5 / 14,997.75.
+  const integer = (ms) => Math.max(1, Math.trunc(ms));
+  const r = await scripted({ maxS: 30, getMs: [1.25, 1.25, 1.25, 1.25], wake: integer });
+  const gaps = r.starts.slice(1).map((x, i) => x - r.starts[i]);
+  assert.equal(r.starts.length, 4);
+  for (const g of gaps) assert.ok(g >= 5000 && g < 5002, `gap ${g}`);
+});
+
+test('waitForJob: the budget is rechecked after the sleep: a sleep that overran leaves less than 1,000 ms, no GET', async () => {
+  // wait_s:7: the second GET is due at 5,000 ms (2,000 ms left) but the sleep wakes at 6,001 ms.
+  const r = await scripted({ maxS: 7, wake: (ms) => ms + 1001 });
+  assert.deepEqual(r.starts, [0]);
 });
 
 test('waitForJob: a GET needs 1,000 ms of budget left at its start, else the handle comes back with no further GET', async () => {
@@ -182,7 +222,26 @@ test('record_video wait_s:1: a slow job GET is cut when the budget runs out; the
   HANDLE(r);
 });
 
-test('record_video wait_s:4: a retry that fits in the budget still happens (503, Retry-After: 1)', async () => {
+test('bounded retries share the four physical GET slots and respect Retry-After', async (t) => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  const starts = [];
+  const { callApi } = createHttpClient({
+    apiKey: 'test', baseUrl: 'http://api.test', policy: hostedHttpPolicy(),
+    fetch: async () => {
+      starts.push(now);
+      if (starts.length === 1) return reply({}, { status: 503, headers: { 'retry-after': '7' } });
+      if (starts.length === 3) return reply({}, { status: 500 });
+      return reply({ status: 'processing' });
+    },
+  });
+  await waitForJob({ maxS: 30, now: () => now, sleep: async (ms) => { now += Math.max(1, ms - 1); },
+    getJob: async ({ remainingMs, dispatch }) => (await callApi('/api/v1/jobs/example', { deadline: now + remainingMs, dispatch })).json(),
+  });
+  assert.deepEqual(starts, [0, 7000, 12000, 17000]);
+});
+
+test('record_video wait_s:4: a retry cannot fit the five-second physical poll spacing', async () => {
   let n = 0;
   let posted = 0;
   const gets = [];
@@ -196,9 +255,8 @@ test('record_video wait_s:4: a retry that fits in the budget still happens (503,
     },
   }, async (client) => {
     const r = await client.callTool({ name: 'record_video', arguments: { steps: STEPS, wait_s: 4 } });
-    assert.equal(gets.length, 2, `GETs at ${JSON.stringify(gets)}`);
-    assert.ok(gets[1] >= 900 && gets[1] < 4000, `retry at ${gets[1]} ms`);
-    assert.equal(r.structuredContent.status, 'completed');
+    assert.equal(gets.length, 1, `GETs at ${JSON.stringify(gets)}`);
+    assert.equal(r.structuredContent.status, 'queued');
   });
 });
 

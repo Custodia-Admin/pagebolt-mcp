@@ -101,13 +101,13 @@ for (const budget of BUDGETS) {
 }
 
 test('seal: an id over the limit (admission bypassed) with no fitting replacement: nothing is sent, the transport closes, onerror reports it', async () => {
-  const { server, t, wire, errors } = await sealedTransport(65_536);
+  const { server, t, wire, errors } = await sealedTransport(98_304);
   try {
     await t.send({ result: { content: [{ type: 'text', text: 'x' }] }, jsonrpc: '2.0', id: 'i'.repeat(900_000) });
     assert.equal(wire.length, 0);
     assert.equal(t.closed, true);
     assert.equal(errors.length, 1);
-    assert.match(errors[0].message, /did not fit in 65536 bytes/);
+    assert.match(errors[0].message, /did not fit in 98304 bytes/);
   } finally {
     await server.close();
   }
@@ -164,13 +164,13 @@ test('seal: the fixed replacements with a 256-byte id fit the smallest budget', 
     { result: { content: [{ type: 'text', text: SEALED_RESULT_TEXT }], isError: true }, jsonrpc: '2.0', id },
     { jsonrpc: '2.0', id, error: { code: -32603, message: SEALED_ERROR_MESSAGE } },
   ]) assert.ok(bytes(m) < MIN_MESSAGE_BYTES);
-  assert.equal(MIN_MESSAGE_BYTES, 65_536);
+  assert.equal(MIN_MESSAGE_BYTES, 98_304);
   // sealMessage is pure: a message that fits is returned as is.
   const small = { jsonrpc: '2.0', id: 1, result: { content: [] } };
-  assert.equal(sealMessage(small, 65_536).message, small);
+  assert.equal(sealMessage(small, 98_304).message, small);
 });
 
-test('byte bound end to end (budgets 65,536 / 900,000 / 1,047,552; ids 1, 256 B ASCII, 256 B multibyte; seven large cases incl. the 402 multibyte billing URL)', async () => {
+test('byte bound end to end (budgets 98,304 / 900,000 / 1,047,552; ids 1, 256 B ASCII, 256 B multibyte; seven large cases incl. the 402 multibyte billing URL)', async () => {
   const failures = await runByteBound(createPageboltServer);
   assert.deepEqual(failures, []);
 });

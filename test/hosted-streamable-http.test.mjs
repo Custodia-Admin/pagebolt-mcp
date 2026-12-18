@@ -26,7 +26,7 @@ import { stubApi } from './helpers/hosted.mjs';
 import { caseAnswer } from './helpers/big-results.mjs';
 
 // Review round 3 budgets: the policy floor, the default, the ceiling (1 MiB minus SSE framing).
-const BUDGETS = [65_536, 900_000, 1_047_552];
+const BUDGETS = [98_304, 900_000, 1_047_552];
 
 const KEY = `pf_live_${'b'.repeat(64)}`;
 const SIDECAR = process.env.PAGEBOLT_SIDECAR_DIR || '';
@@ -185,6 +185,22 @@ for (const [hostName, start] of HOSTS) {
     }
   });
 
+  test(`streamable http (${hostName}): discovery fits at the minimum with room for a 256-byte id`, async () => {
+    const upstream = await startUpstream();
+    const host = await start(upstream.url, { maxMessageBytes: delivery.MIN_MESSAGE_BYTES });
+    const client = new Client({ name: 'discovery', version: '1' });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(host.url), { requestInit: { headers: { authorization: `Bearer ${KEY}` } } }));
+      const result = await client.listTools();
+      assert.equal(result.tools.length, 16);
+      assert.ok(delivery.messageBytes(result, 'x'.repeat(254)) <= delivery.MIN_MESSAGE_BYTES);
+    } finally {
+      await client.close();
+      await host.close();
+      await upstream.close();
+    }
+  });
+
   test(`streamable http (${hostName}): the TypeScript SDK client gets every result and a ping answers after each`, async () => {
     const upstream = await startUpstream();
     const host = await start(upstream.url);
@@ -272,7 +288,7 @@ for (const [hostName, start] of HOSTS) {
 const BILLING_CALL = ['take_screenshot', { url: u('billing402') }];
 
 for (const [hostName, start] of HOSTS) {
-  test(`repro A (${hostName}): HTTP 402 with a multibyte billing URL stays within every budget (65,536 / 900,000 / 1,047,552), error text first`, async () => {
+  test(`repro A (${hostName}): HTTP 402 with a multibyte billing URL stays within every budget (98,304 / 900,000 / 1,047,552), error text first`, async () => {
     for (const budget of BUDGETS) {
       const upstream = await startUpstream();
       const host = await start(upstream.url, { maxMessageBytes: budget });

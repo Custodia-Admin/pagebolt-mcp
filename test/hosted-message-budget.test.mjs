@@ -15,10 +15,10 @@ import { formatBytes } from '../src/delivery/hosted.mjs';
 // Spec values, not imported (this file must also load against a tree without the budget):
 const SSE_EVENT_LIMIT_BYTES = 1_048_576; // Python MCP SDK default SSE event limit
 const MAX_MESSAGE_BYTES_CEILING = SSE_EVENT_LIMIT_BYTES - 1024; // 1 MiB minus framing
-const MIN_MESSAGE_BYTES = 64 * 1024;
+const MIN_MESSAGE_BYTES = 96 * 1024;
 const DEFAULT_MESSAGE_BYTES = 900_000;
-/** Image/PDF bytes a budget carries inline: base64 (4/3) after 4 KiB guidance + 2 KiB envelope reserve. */
-const inlineCapacityBytes = (budget) => Math.floor(((budget - 4096 - 2048) * 3) / 4);
+/** Upper bound before the actual envelope is measured. */
+const inlineCapacityBytes = (budget) => Math.floor(budget / 4) * 3;
 import { stubApi, reply, textOf, HOSTED_CALLS } from './helpers/hosted.mjs';
 import { CASES, caseApi, inspectBody, BILLING_URL_MULTIBYTE } from './helpers/big-results.mjs';
 
@@ -215,7 +215,19 @@ test('budget: a short data URI (< 1,024 chars) stays in structuredContent; a lon
 });
 
 // ─── Policy ───────────────────────────────────────────────────────
-test('budget policy: maxMessageBytes is operator-settable, never above 1 MiB minus framing, never below 64 KiB', async () => {
+test('budget: a fitting error keeps its tail and optional guidance', async () => {
+  for (const budget of [MIN_MESSAGE_BYTES, DEFAULT_MESSAGE_BYTES]) {
+    const error = 'q'.repeat(budget - 3000) + ' complete';
+    await measured({ policy: { maxMessageBytes: budget }, handler: () => reply({ error }, { status: 402 }) }, async (client, sizes) => {
+      const r = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
+      assert.ok(r.content[0].text.includes(error));
+      assert.match(r.content.at(-1).text, /^How to fix:/);
+      assert.ok(lastSize(sizes) <= budget);
+    });
+  }
+});
+
+test('budget policy: maxMessageBytes is operator-settable, never above 1 MiB minus framing, never below 96 KiB', async () => {
   const make = (maxMessageBytes) => createPageboltServer({ apiKey: 'k', mode: 'hosted', fetch: async () => reply({}), policy: { maxMessageBytes } });
   const lib = await import('../src/delivery/hosted.mjs');
   assert.equal(lib.MAX_MESSAGE_BYTES_CEILING, MAX_MESSAGE_BYTES_CEILING);
@@ -255,7 +267,7 @@ test('budget: default instructions and descriptions state the real limit (no sta
 });
 
 test('budget: the api-docs resource text is held to the message budget (the embedded fallback answers instead)', async () => {
-  for (const [len, expectDocs] of [[950_000, false], [100_000, true]]) {
+  for (const [len, expectDocs] of [[950_000, false], [897_000, true], [100_000, true]]) {
     const docs = 'd'.repeat(len);
     const server = createPageboltServer({ apiKey: 'k', mode: 'hosted', baseUrl: 'http://api.test', fetch: async () => ({ ok: true, status: 200, type: 'basic', headers: { get: () => null }, text: async () => docs }) });
     const [ct, st] = InMemoryTransport.createLinkedPair();

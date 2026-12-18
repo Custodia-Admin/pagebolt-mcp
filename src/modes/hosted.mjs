@@ -471,11 +471,6 @@ const hostedDescriptions = ({ inlineMax }) => ({
 });
 
 // ─── The profile ────────────────────────────────────────────────
-/**
- * Build the hosted tool adapter and metadata. `h` carries server.mjs helpers
- * and this server's dependencies (passed in, so this module imports nothing
- * from server.mjs).
- */
 /** A job status after which nothing changes. */
 const isTerminalStatus = (s) => s === 'completed' || s === 'failed';
 
@@ -484,7 +479,8 @@ const isTerminalStatus = (s) => s === 'completed' || s === 'failed';
  * (no timers or clock of its own). One rule, in milliseconds measured start
  * to start on the `now` clock:
  *   - a GET may start only at lastStart + max(pollAfterS, 1) * 1000 or later
- *     (the first one at once);
+ *     (the first one at once); the clock is re-read after every sleep, so a
+ *     timer that wakes early only means another sleep;
  *   - a later GET also needs at least 1,000 ms of the budget (maxS * 1000
  *     from the first GET's start) left at that moment; otherwise the wait
  *     ends and the caller returns the job handle;
@@ -513,26 +509,41 @@ export async function waitForJob({ maxS, getJob, sleep, now = () => performance.
   const spacingMs = Math.max(pollAfterS, 1) * 1000;
   let job = null;
   let lastStart = null;
+  let retryAt = 0;
   for (let polls = 0; polls < maxPolls; polls++) {
     let start = 0; // the first GET starts at once, with the whole budget
     if (lastStart !== null) {
-      const earliest = lastStart + spacingMs;
+      const earliest = Math.max(lastStart + spacingMs, retryAt);
       if (budgetMs - Math.max(earliest, elapsed()) < 1000) return job;
-      const wait = earliest - elapsed();
-      if (wait > 0) await sleep(wait);
-      start = elapsed();
-      if (budgetMs - start < 1000) return job;
+      // A timer may wake early (or round a fractional delay down): re-read
+      // the clock after every wake and keep waiting until it is due.
+      let at = elapsed();
+      while (at < earliest) {
+        await sleep(earliest - at);
+        at = elapsed();
+      }
+      // Rechecked immediately before the GET is dispatched.
+      if (budgetMs - at < 1000) return job;
+      start = at;
     }
     const remainingMs = budgetMs - start;
     lastStart = start;
     const waitS = Math.max(0, Math.min(HOSTED_MAX_WAIT_S, Math.floor(remainingMs / 1000)));
     try {
-      job = await getJob({ waitS, remainingMs });
+      // The HTTP client marks the physical dispatch, not the earlier time
+      // at which the request was prepared. One fetch per scheduler slot.
+      const dispatch = () => {
+        lastStart = elapsed();
+        return lastStart < budgetMs && (!polls || budgetMs - lastStart >= 1000);
+      };
+      job = await getJob({ waitS, remainingMs, dispatch });
+      retryAt = 0;
     } catch (err) {
-      // The budget ran out inside the GET or before its retry: answer with
-      // what this call already has (the caller falls back to the handle).
-      if (err && err.waitBudget) return job;
-      throw err;
+      if (err?.waitBudget) return job;
+      if (!err?.pollRetry || retryAt) throw err;
+      // One retry per failure, only in the next available poll slot.
+      retryAt = elapsed() + Math.max(1, parseInt(err.retryAfterHeader, 10) || 1) * 1000;
+      continue;
     }
     if (onPoll) onPoll(job, elapsed());
     if (job && isTerminalStatus(job.status)) return job;
@@ -540,6 +551,11 @@ export async function waitForJob({ maxS, getJob, sleep, now = () => performance.
   return job;
 }
 
+/**
+ * Build the hosted tool adapter and metadata. `h` carries server.mjs helpers
+ * and this server's dependencies (passed in, so this module imports nothing
+ * from server.mjs).
+ */
 export function hostedProfile(h) {
   const { callApi, reportProgress, noteFacts, sleep, callContext, acceptedBodyError, wrapUntrusted, requestContext } = h;
   const { obj, S, N, ANY, arr, UNTRUSTED_NOTICE, TOOL_META, imageMimeType, videoMimeType } = h;
@@ -682,9 +698,9 @@ export function hostedProfile(h) {
    * plain poll. Returns the job body. `deadline` (epoch ms, record_video's
    * wait budget) bounds the GET and its retry (http.mjs options.deadline).
    */
-  async function getJobOnce(jobId, waitS, deadline) {
+  async function getJobOnce(jobId, waitS, deadline, dispatch) {
     const q = waitS > 0 ? `?wait=${waitS}&sign=1` : '?sign=1';
-    const res = await callApi(`/api/v1/jobs/${encodeURIComponent(jobId)}${q}`, deadline ? { deadline } : {});
+    const res = await callApi(`/api/v1/jobs/${encodeURIComponent(jobId)}${q}`, deadline ? { deadline, dispatch } : {});
     return res.json();
   }
 
@@ -700,7 +716,7 @@ export function hostedProfile(h) {
     return waitForJob({
       maxS,
       sleep: (ms) => sleep(ms, cancel),
-      getJob: ({ waitS, remainingMs }) => getJobOnce(jobId, waitS, Date.now() + remainingMs),
+      getJob: ({ waitS, remainingMs, dispatch }) => getJobOnce(jobId, waitS, Date.now() + remainingMs, dispatch),
       onPoll: (job, elapsedMs) => reportProgress(`Job ${jobId}: ${job.status || 'unknown'} (${Math.round(elapsedMs / 1000)}s elapsed, waiting up to ${maxS}s)`),
     });
   }

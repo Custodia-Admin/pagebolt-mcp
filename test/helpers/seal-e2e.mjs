@@ -9,7 +9,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { caseApi, CASES } from './big-results.mjs';
 
 /** Budgets under test: the policy floor, the default, the ceiling (1 MiB minus framing). Literal spec values. */
-export const BUDGETS = [65_536, 900_000, 1_047_552];
+export const BUDGETS = [98_304, 900_000, 1_047_552];
 /** Request ids under test: an integer, the 256-byte limit (ASCII), the 256-byte limit (2-byte UTF-8 chars). */
 export const IDS = [1, 'i'.repeat(254), 'é'.repeat(127)];
 /** Results that do not fit any budget without the seal or the shaper (plus two that fit the larger ones). */

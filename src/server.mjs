@@ -28,7 +28,7 @@ import {
   acceptedBodyError, createHttpClient, REQUEST_TIMEOUT_MS,
 } from './http.mjs';
 import { saveLocalFile } from './delivery/local.mjs';
-import { sealMessage, idTooLong, MAX_REQUEST_ID_BYTES } from './delivery/hosted.mjs';
+import { sealMessage, idTooLong, MAX_REQUEST_ID_BYTES, messageBytes, DEFAULT_MESSAGE_BYTES } from './delivery/hosted.mjs';
 
 // Hosts call this before transport.handleRequest (hosted mode's request-id limit).
 export { hostedAdmission, MAX_REQUEST_ID_BYTES } from './delivery/hosted.mjs';
@@ -947,6 +947,7 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext, 
     baseUrl,
     // Only the api-docs resource fetches outside callApi: same deadline, cap and redirect rule.
     fetch: http.fetchPublic,
+    resourceBudget: overrides?.maxMessageBytes ?? DEFAULT_MESSAGE_BYTES,
     callApi: http.callApi,
     // Never used by a hosted handler (record_video and get_job are replaced);
     // present so registerTools' shared closure has every name it expects.
@@ -3017,7 +3018,7 @@ Look at the result: if it shows a login form / "sign in" / a public landing page
 } // end registerPrompts
 
 // ─── Resources ──────────────────────────────────────────────────
-function registerResources(server, { baseUrl: BASE_URL, fetch }) {
+function registerResources(server, { baseUrl: BASE_URL, fetch, resourceBudget }) {
 
   server.resource(
     'api-docs',
@@ -3041,7 +3042,8 @@ function registerResources(server, { baseUrl: BASE_URL, fetch }) {
         if (res.ok) {
           started = true;
           const text = await res.text();
-          return { contents: [{ uri: 'pagebolt://api-docs', text, mimeType: 'text/plain' }] };
+          const result = { contents: [{ uri: 'pagebolt://api-docs', text, mimeType: 'text/plain' }] };
+          if (!resourceBudget || messageBytes(result, extra?.requestId) <= resourceBudget) return result;
         }
       } catch (_) {
         // fall through to embedded fallback
