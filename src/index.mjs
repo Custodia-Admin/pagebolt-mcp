@@ -209,19 +209,23 @@ async function callApi(endpoint, options = {}) {
     // Base timing exactly: the ONLY timer is the request deadline up to the
     // response headers, cleared as soon as they arrive. The body then takes
     // as long as it takes (as on base). The cancellation hook alone stays
-    // armed until the body has been read (guardBody); release() disarms it.
+    // armed until the body has been read (guardBody).
+    //
+    // Two separate clean-ups, never confused:
+    // - release(): remove the cancel hook. Runs after a body read finished.
+    //   It aborts nothing, so it can never look like a cancellation.
+    // - abandon (guardBody / the `finally` below): close a response whose
+    //   body nobody started reading (a discarded 503 before a retry, a body
+    //   left unread when the call ends), so it cannot keep the connection, and
+    //   with it the process, alive. Never runs on a body that was read.
+    // Whether the CLIENT cancelled is only ever decided from `cancel` (the
+    // tool call's signal), never from this request's own controller.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onCancel = () => controller.abort();
     if (cancel) cancel.addEventListener('abort', onCancel, { once: true });
     const release = () => { if (cancel) cancel.removeEventListener('abort', onCancel); };
-    // release() and close the response: a body nobody will read (a discarded
-    // 503 before a retry, an unread body when the call ends) must not keep the
-    // connection, and with it the process, alive. A no-op once a body was read.
-    const dispose = () => {
-      release();
-      if (!controller.signal.aborted) controller.abort();
-    };
+    let reader = null; // guardBody(res) once the headers are in
     let handedOff = false;
 
     try {
@@ -234,6 +238,7 @@ async function callApi(endpoint, options = {}) {
       // exactly as base handled it (its callers' fallbacks included).
       const billable = !!ctx && method !== 'GET' && !res.redirected;
       if (billable) ctx.ledger.status = res.status;
+      reader = guardBody(res, { cancel, controller, release, ctx, endpoint, method, accepted: billable && res.ok });
 
       if (res.ok) {
         if (ctx) ctx.lastApiError = null;
@@ -243,11 +248,12 @@ async function callApi(endpoint, options = {}) {
         // (assertMaySend), whatever happens to this body and whatever a
         // caller's fallback decides.
         if (billable) ctx.ledger.terminal = 'accepted';
-        return guardBody(res, { signal: controller.signal, release: dispose, ctx, endpoint, method, accepted: billable });
+        if (ctx) ctx.abandons.push(reader.abandon);
+        return reader;
       }
 
       if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES) {
-        dispose(); // this body is discarded: close it now, not after the retry delay
+        reader.abandon(); // this body is discarded: close it now, not after the retry delay
         const retryAfter = parseInt(res.headers.get('retry-after'), 10);
         const delayMs = retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1);
         await sleep(Math.min(delayMs, 10_000), cancel);
@@ -257,7 +263,7 @@ async function callApi(endpoint, options = {}) {
       let errorMsg;
       let errJson = null;
       try {
-        errJson = await guardBody(res, { signal: controller.signal, release }).json();
+        errJson = await reader.json();
         errorMsg = errJson.error || JSON.stringify(errJson);
         // Surface structured fields from PageBolt's clearer browser errors
         if (errJson.code) errorMsg += ` [${errJson.code}]`;
@@ -292,57 +298,78 @@ async function callApi(endpoint, options = {}) {
       }
       throw err;
     } finally {
-      if (!handedOff) dispose();
+      if (!handedOff) {
+        release();
+        if (reader) reader.abandon();
+        else if (!controller.signal.aborted) controller.abort(); // no response object: nothing is left to read
+      }
     }
   }
   throw lastError;
 }
 
 /**
- * Keep a request's cancellation armed while its body is read: json()/text()/
- * arrayBuffer()/blob() reject with the cancel error as soon as the client
- * cancels, even when the body stalls, and release() runs once the body has
- * been read. There is no timer here: a body takes as long as it takes, as on
- * base. The tool call's context also runs release() when the call ends, for
- * responses whose body is never read. Inside a tool call each parsed JSON body
- * is kept (structuredContent is built from them).
+ * The body of one PageBolt response, read under the tool call's cancellation.
+ * The Response object itself is never modified: callApi hands its callers
+ * this wrapper, whose json() / text() / arrayBuffer() / blob() call the
+ * response's own methods once (so an implementation whose json() awaits
+ * this.text(), like node-fetch 3, reads exactly as it would unguarded, and a
+ * non-extensible Response works). Only that outer read is guarded:
+ * - it rejects with the cancel error as soon as the CLIENT cancels (`cancel`),
+ *   even when the body stalls; a failure is reported as a cancellation only
+ *   when the client's own signal is aborted;
+ * - when it finishes (either way) only the cancel hook is removed (release);
+ *   a body that was read is never aborted afterwards.
+ * abandon() closes the response only if no read was ever started (a body
+ * nobody will read); runTool calls it for every response when the call ends.
+ * There is no timer here: a body takes as long as it takes, as on base.
+ * Inside a tool call with structured output, each parsed JSON body is kept.
  */
-function guardBody(res, { signal, release, ctx, endpoint, method, accepted = false }) {
-  if (ctx) ctx.releases.push(release);
-  const guard = (read) => async (...args) => {
+function guardBody(res, { cancel, controller, release, ctx, endpoint, method, accepted = false }) {
+  let started = false;
+  const abandon = () => {
+    release();
+    if (!started && !controller.signal.aborted) controller.abort();
+  };
+  const read = (name) => async () => {
+    started = true;
     let onAbort;
     try {
-      if (signal.aborted) throw cancelledError();
-      const aborted = new Promise((_, reject) => {
-        onAbort = () => reject(cancelledError());
-        signal.addEventListener('abort', onAbort, { once: true });
-      });
-      const reading = Promise.resolve().then(() => read(...args));
-      reading.catch(() => {}); // the abort may win the race; never leave it unhandled
-      return await Promise.race([reading, aborted]);
+      if (cancel && cancel.aborted) throw cancelledError();
+      const reading = Promise.resolve().then(() => res[name]());
+      reading.catch(() => {}); // the cancel may win the race; never leave it unhandled
+      const value = cancel
+        ? await Promise.race([reading, new Promise((_, reject) => {
+          onAbort = () => reject(cancelledError());
+          cancel.addEventListener('abort', onAbort, { once: true });
+        })])
+        : await reading;
+      if (name === 'json' && ctx && ctx.structured) ctx.responses.push({ endpoint, method, data: value });
+      return value;
     } catch (err) {
-      const e = signal.aborted ? cancelledError() : err;
+      const e = cancel && cancel.aborted ? cancelledError() : err;
       // Reading an accepted answer failed: kept for the refusal message if a
       // caller then tries to submit again (see record_video's sync fallback).
-      if (accepted && !(e && e.cancelled)) ctx.ledger.readError = e;
+      if (accepted && ctx && !(e && e.cancelled)) ctx.ledger.readError = e;
       throw e;
     } finally {
-      if (onAbort) signal.removeEventListener('abort', onAbort);
+      if (onAbort) cancel.removeEventListener('abort', onAbort);
       release();
     }
   };
-  for (const m of ['json', 'text', 'arrayBuffer', 'blob']) {
-    if (typeof res[m] === 'function') res[m] = guard(res[m].bind(res));
-  }
-  if (ctx && ctx.structured && typeof res.json === 'function') {
-    const parse = res.json;
-    res.json = async () => {
-      const data = await parse();
-      ctx.responses.push({ endpoint, method, data });
-      return data;
-    };
-  }
-  return res;
+  return {
+    ok: res.ok,
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+    redirected: res.redirected,
+    url: res.url,
+    json: read('json'),
+    text: read('text'),
+    arrayBuffer: read('arrayBuffer'),
+    blob: read('blob'),
+    abandon,
+  };
 }
 
 // ─── Actionable guidance for PageBolt HTTP errors ───────────────
@@ -957,7 +984,7 @@ async function runTool(name, handler, args, extra) {
     responses: [],
     facts: {},
     lastApiError: null,
-    releases: [],
+    abandons: [],
     // Billing ledger for this call (see assertMaySend).
     ledger: { status: null, terminal: null, readError: null },
   };
@@ -996,7 +1023,7 @@ async function runTool(name, handler, args, extra) {
     } finally {
       stopBeat();
       if (ctx.signal) ctx.signal.removeEventListener('abort', stopBeat);
-      for (const release of ctx.releases.splice(0)) release();
+      for (const abandon of ctx.abandons.splice(0)) abandon();
     }
   });
 }
@@ -1848,9 +1875,11 @@ server.tool(
           if (cancelSignal.aborted) dl.abort();
           else cancelSignal.addEventListener('abort', onCancel, { once: true });
         }
+        let started = false;
         try {
           const fileRes = await fetch(output.file_url, { headers: { 'x-api-key': API_KEY }, signal: dl.signal });
           if (fileRes.ok) {
+            started = true;
             inlineData = Buffer.from(await fileRes.arrayBuffer()).toString('base64');
           } else {
             downloadFailed = true;
@@ -1859,7 +1888,8 @@ server.tool(
           downloadFailed = true;
         } finally {
           if (cancelSignal) cancelSignal.removeEventListener('abort', onCancel);
-          if (!dl.signal.aborted) dl.abort(); // no-op once the body was read
+          // Close only a response whose body nobody read (non-2xx); a read body is left alone.
+          if (!started && !dl.signal.aborted) dl.abort();
         }
       }
 

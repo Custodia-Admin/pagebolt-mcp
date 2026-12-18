@@ -68,6 +68,7 @@
     "zod": "^3.25.0"
   },
   "devDependencies": {
-    "ajv": "^8.20.0"
+    "ajv": "^8.20.0",
+    "node-fetch": "3.3.2"
   }
 }
