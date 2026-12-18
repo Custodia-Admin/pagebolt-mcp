@@ -168,10 +168,9 @@ function acceptedBodyError(status, cause, what = cause
  * (non-GET) request, the call may send another one only through a transition
  * base 31fb519 also takes, chosen only from what base saw: no response at all
  * (base's request deadline before the headers, a network error), or the
- * received status plus its error body. A received status is latched and never
- * discarded. Terminal, with zero further non-GET requests: a 2xx (PageBolt
- * accepted the work, whatever happens to its body afterwards) and a client
- * cancel. Throws when the next non-GET send is not allowed.
+ * received status and body. A direct 2xx or any final 202 is terminal at
+ * headers, as is a client cancel. Other redirects retain base's fallbacks.
+ * Throws when the next non-GET send is not allowed.
  */
 function assertMaySend(ctx, method) {
   if (ctx && ctx.signal && ctx.signal.aborted) {
@@ -231,22 +230,16 @@ async function callApi(endpoint, options = {}) {
     try {
       const res = await fetch(url, { method, headers, body, signal: controller.signal });
       clearTimeout(timer);
-      // Only the billable request's OWN answer can say PageBolt accepted it.
-      // fetch follows redirects: after a 303 the 2xx belongs to the GET the
-      // redirect led to (and after a 307/308 to a resend elsewhere), which is
-      // no evidence that this POST was accepted. Such an answer is handled
-      // exactly as base handled it (its callers' fallbacks included).
-      const billable = !!ctx && method !== 'GET' && !res.redirected;
+      // A final 202 explicitly signals acceptance, even after a redirect.
+      // Other redirected answers (notably 303 -> GET 200) keep base's fallback.
+      const billable = !!ctx && method !== 'GET' && (!res.redirected || res.status === 202);
       if (billable) ctx.ledger.status = res.status;
       reader = guardBody(res, { cancel, controller, release, ctx, endpoint, method, accepted: billable && res.ok });
 
       if (res.ok) {
         if (ctx) ctx.lastApiError = null;
         handedOff = true;
-        // Accepted (2xx, its own answer) non-GET: PageBolt has queued or done
-        // the work, so no further non-GET request leaves this call
-        // (assertMaySend), whatever happens to this body and whatever a
-        // caller's fallback decides.
+        // Latch acceptance before the body read, even if a fallback follows.
         if (billable) ctx.ledger.terminal = 'accepted';
         if (ctx) ctx.abandons.push(reader.abandon);
         return reader;
@@ -1817,9 +1810,8 @@ server.tool(
       if (!jobId) {
         const ledger = callContext.getStore()?.ledger;
         if (ledger && ledger.terminal === 'accepted') {
-          // The enqueue POST's own answer was a 2xx without a job id: PageBolt
-          // may already be rendering (and charging) the video, so it is never
-          // sent again. (Base fell back to a synchronous render here: a second POST.)
+          // The ledger recorded acceptance without a job id: PageBolt may
+          // already be rendering (and charging) the video. Don't resubmit.
           throw acceptedBodyError(ledger.status, null, 'its answer had no job id');
         }
         // No evidence the enqueue was accepted (e.g. a redirect answered by

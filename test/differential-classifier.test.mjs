@@ -41,7 +41,13 @@ test('rule table: GUIDANCE needs base isError, ACCEPTED_NO_RESUBMIT only record_
     } else if (row.rule === 'ACCEPTED_NO_RESUBMIT') {
       assert.ok(['record_video[async]', 'record_video[async+download]'].includes(tv), row.key);
       assert.equal(role, 'enqueue POST', row.key);
-      assert.ok(['accepted-no-job-id', 'stalled-body'].includes(behaviour), row.key); // both answer 202 themselves
+      if (row.redirect) {
+        assert.ok([303, 307, 308].includes(row.redirect), row.key);
+        assert.equal(behaviour, `redirect-${row.redirect}-202-no-job-id`, row.key);
+        assert.equal(mode, 'none', row.key);
+      } else {
+        assert.ok(['accepted-no-job-id', 'stalled-body'].includes(behaviour), row.key);
+      }
       assert.ok(['none', 'eof@request', 'eof@body'].includes(mode), row.key);
       assert.equal(baseClass, 'ok', row.key);
     } else {
@@ -49,7 +55,7 @@ test('rule table: GUIDANCE needs base isError, ACCEPTED_NO_RESUBMIT only record_
       assert.ok(mode.startsWith('cancel@'), row.key);
     }
   }
-  // The redirected enqueue is never an acceptance: no ACCEPTED row for it.
+  // The customary 303 -> 200 and 303 -> 503 have no acceptance exception.
   assert.ok(!RULE_ROWS.some((r) => r.rule === 'ACCEPTED_NO_RESUBMIT' && /see-other/.test(r.key)));
 });
 
@@ -75,6 +81,24 @@ test('ACCEPTED_NO_RESUBMIT checks base\'s second POST: without it the row is not
   b.requests.splice(non[1][1], 1);
   const c = classify(r.s, b, r.h);
   assert.ok(KILLED.has(c.status), `${c.status}: ${c.why.join(' ; ')}`);
+});
+
+test('final 202: only the sync POST may disappear, never the redirect hop', () => {
+  const direct = rows.find((r) => r.s.behaviour === 'accepted-no-job-id');
+  for (const code of [303, 307, 308]) {
+    const { s, b, h } = structuredClone(direct);
+    s.behaviour = `redirect-${code}-202-no-job-id`;
+    const hop = { ...b.requests[0], path: '/api/v1/video/' };
+    if (code === 303) Object.assign(hop, { method: 'GET', hash: 'empty' });
+    b.requests.splice(1, 0, hop);
+    assert.equal(classify(s, b, h).status, 'DIFF'); // missing hop
+    h.requests.push(hop);
+    assert.equal(classify(s, b, h).status, 'DOCUMENTED');
+    assert.equal(classify(s, b, b).status, 'DIFF'); // still resubmitted
+    assert.equal(classify({ ...s, behaviour: 'see-other-then-200' }, b, h).status, 'DIFF');
+    b.requests.pop();
+    assert.equal(classify(s, b, h).status, 'DIFF'); // no sync send on base
+  }
 });
 
 test('a trigger that never happened is INVALID, not SAME', () => {

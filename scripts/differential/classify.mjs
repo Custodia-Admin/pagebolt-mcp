@@ -7,7 +7,7 @@
 // On this branch (PR B) HEAD honours cancels (rule CANCEL, exact: base's
 // first `target` requests, the target's answer being held until the server
 // closed it), never resubmits an accepted enqueue (rule ACCEPTED_NO_RESUBMIT,
-// only where base's record shows the second POST), answers the call in flight
+// only where base's record shows the sync POST), answers the call in flight
 // at stdin EOF, exits after it, and leaves no response connected.
 //
 // Record shape (both sides): {
@@ -16,7 +16,7 @@
 //   triggeredAt (ms, when the scripted trigger fired; null if never),
 //   cancelSentAt, answeredBeforeTrigger, openAfterAnswer: [..], notes: [..]
 // }
-import { RULE_INDEX, scenarioKey, outcomeClass, guidanceText, acceptedText } from './rules.mjs';
+import { REDIRECT_202, RULE_INDEX, scenarioKey, outcomeClass, guidanceText, acceptedText } from './rules.mjs';
 
 export const reqKey = (r) => `${r.method} ${r.path} ${r.hash}`;
 const filesKey = (r) => JSON.stringify(r.files.map((f) => [f.name, f.hash]));
@@ -50,11 +50,18 @@ function expectedHead(row, s, b, h) {
   if (row.rule === 'ACCEPTED_NO_RESUBMIT') {
     // Precondition from base's own record: the async enqueue and then the
     // synchronous resubmission this rule avoids.
-    const bNon = b.requests.filter((q) => q.method !== 'GET');
-    const resubmitted = bNon.length === 2 && bNon.every((q) => q.method === 'POST' && q.path === '/api/v1/video') && bNon[0].hash !== bNon[1].hash;
-    if (!resubmitted) return { error: `base record lacks the sync resubmission (base non-GET: [${bNon.map(reqKey).map(shortReq).join(' | ')}])` };
+    const [enqueue, hop] = b.requests;
+    const sync = b.requests.at(-1);
+    const videoPost = (q) => q.method === 'POST' && q.path === '/api/v1/video';
+    if (b.requests.length !== (row.redirect ? 3 : 2) || !videoPost(enqueue) || !videoPost(sync) || enqueue.hash === sync.hash) {
+      return { error: `base record lacks the sync resubmission: [${b.requests.map(reqKey).map(shortReq).join(' | ')}]` };
+    }
+    if (row.redirect) {
+      const expectedHop = row.redirect === 303 ? hop.method === 'GET' : hop.method === 'POST' && hop.hash === enqueue.hash;
+      if (!expectedHop || hop.path !== '/api/v1/video/') return { error: 'base record lacks the expected redirect hop' };
+    }
     return {
-      requests: b.requests.slice(0, 1).map(reqKey),
+      requests: b.requests.slice(0, -1).map(reqKey),
       outcome: { kind: 'result', isError: true, content: [{ type: 'text', text: acceptedText(row.reason) }] },
       files: '[]',
     };
@@ -106,7 +113,8 @@ export function classify(s, b, h, { limitMs = 8000 } = {}) {
   const bReq = b.requests.map(reqKey);
   const hReq = h.requests.map(reqKey);
   const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-  if (same(bReq, hReq) && outKey(b.outcome) === outKey(h.outcome) && filesKey(b) === filesKey(h)) return finish();
+  // For the explicit final-202 cases, matching npm would reproduce its extra sync send.
+  if (!REDIRECT_202.has(s.behaviour) && same(bReq, hReq) && outKey(b.outcome) === outKey(h.outcome) && filesKey(b) === filesKey(h)) return finish();
 
   // ── documented differences: exact tuple, exact expected HEAD result ──
   const key = scenarioKey(s, b);

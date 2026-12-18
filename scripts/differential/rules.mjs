@@ -1,4 +1,4 @@
-// Documented differences between base 31fb519 and HEAD, as an exact table.
+// Documented differences from npm 1.17.1 or 31fb519, as an exact table.
 //
 // Pure data and pure functions (no I/O), shared by scripts/differential/run.mjs
 // (the real-stdio matrix) and test/differential-classifier.test.mjs (the
@@ -17,12 +17,12 @@
 // sends exactly base's first `target` requests (the stub holds the target's
 // answer until the server closes it, so there is no grace window), and an
 // accepted enqueue is a documented difference only where base's own record
-// shows the second, synchronous POST it avoids.
+// shows the additional synchronous POST it avoids.
 
 export const RULES = {
   GUIDANCE: 'HEAD appends exactly one "How to fix:" text item to an error result whose final PageBolt HTTP status is 401/402/403/429/500-599 (no server hint, not an ElevenLabs refusal). Base content is unchanged and first; same requests, same files. The appended text is computed by the harness from the scripted status, which must equal the status in base content[0].',
   CANCEL: 'HEAD honours notifications/cancelled for every request id (including 0 and ""): it stops at once. HEAD sends no answer, writes no file, and its requests are exactly base\'s first T requests, T = the target request, whose answer the stub holds until the server closes it (no grace window). Base 31fb519 ignores the cancel and keeps working (for ids 0 and "" it also answers).',
-  ACCEPTED_NO_RESUBMIT: 'record_video async, enqueue POST (request 1) answered 2xx (its own answer, not a redirect\'s) whose body then failed (undici\'s own 300 s body timeout: "terminated") or carried no job id: base fell back to a synchronous render, a second POST to /api/v1/video with a different body (checked in base\'s record) and a second billable video. HEAD sends exactly that one POST and returns one isError text naming the 2xx and that nothing was resent. No file.',
+  ACCEPTED_NO_RESUBMIT: 'record_video async, direct 2xx or final 202. Base submitted a synchronous render after a failed body read or missing job id. HEAD preserves the enqueue and any redirect hop, omits only the sync POST and returns one isError text naming the status, no resend and list_jobs. No file.',
 };
 
 // Exact guidance texts (src/index.mjs apiErrorGuidance), for the stub's error
@@ -69,6 +69,8 @@ export const ROLES = {
 };
 
 export const BEHAVIOURS = ['normal', 'http400', 'http500', 'http500-always', 'http401-then-stalled-headers', 'http429', 'http429-retry-after', 'see-other-then-503', 'see-other-then-200', 'accepted-no-job-id', 'http503-stalled-body', 'stalled-body', 'slow-body', 'stalled-headers', 'reset', 'redirect'];
+// Extra cases only for an async video enqueue, without cancellation or EOF.
+export const REDIRECT_202 = new Map([303, 307, 308].map((code) => [`redirect-${code}-202-no-job-id`, code]));
 // Behaviours whose target answer has a body (so a trigger "@body" exists).
 export const HAS_BODY = new Set(['normal', 'http400', 'http500', 'http500-always', 'http401-then-stalled-headers', 'http429', 'http429-retry-after', 'accepted-no-job-id', 'http503-stalled-body', 'stalled-body', 'slow-body']);
 export const MODES = ['none', 'cancel@request', 'cancel@body', 'eof@request', 'eof@body'];
@@ -138,8 +140,11 @@ function buildRows() {
       }
     }
   }
-  // ACCEPTED_NO_RESUBMIT: record_video async enqueue answered 2xx (its own answer) only.
+  // Direct 2xx or a redirect ending in an explicit 202, never a redirected 200.
   for (const tv of ['record_video[async]', 'record_video[async+download]']) {
+    for (const [behaviour, redirect] of REDIRECT_202) {
+      add('ACCEPTED_NO_RESUBMIT', tv, 'enqueue POST', behaviour, ['none'], 'ok', { redirect, reason: 'its answer had no job id' });
+    }
     add('ACCEPTED_NO_RESUBMIT', tv, 'enqueue POST', 'accepted-no-job-id', NONE_LIKE, 'ok', { reason: 'its answer had no job id' });
     add('ACCEPTED_NO_RESUBMIT', tv, 'enqueue POST', 'stalled-body', NONE_LIKE, 'ok', { reason: 'its response body could not be read (terminated)' });
   }
