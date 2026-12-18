@@ -228,7 +228,9 @@ async function startStub(scn, trigger) {
     const idx = requests.length + 1;
     const entry = { i: idx, method: req.method, path: req.url, hash: sha(body), bytes: body.length, t: arrived - t0, at: arrived, closed: false };
     requests.push(entry);
-    res.on('close', () => { entry.closed = true; });
+    let onClosed;
+    entry.closedP = new Promise((r) => { onClosed = r; });
+    res.on('close', () => { entry.closed = true; onClosed(); });
     const isTarget = idx === scn.target;
     let behaviour = isTarget ? scn.behaviour : 'normal';
     // Behaviours that also shape the retry of the target request.
@@ -244,7 +246,7 @@ async function startStub(scn, trigger) {
     // itself was never accepted (review round 4, must-fix 2).
     if (scn.behaviour === 'see-other-then-200' && req.url.startsWith('/see-other-ok/')) behaviour = 'json200-unrelated';
     const phase = isTarget && scn.mode !== 'none' ? scn.mode.split('@')[1] : null;
-    if (phase === 'request') await trigger();
+    if (phase === 'request') await trigger(entry);
     const send = (status, headers, payload, { hook, stall, slowMs } = {}) => {
       res.writeHead(status, headers);
       const half = Math.max(1, Math.floor(payload.length / 2));
@@ -256,7 +258,7 @@ async function startStub(scn, trigger) {
         if (!res.destroyed) res.end(payload.subarray(half));
       })();
     };
-    const bodyHook = phase === 'body' ? trigger : null;
+    const bodyHook = phase === 'body' ? () => trigger(entry) : null;
     const normal = normalResponse(req.method, req.url, body, stubUrl);
     const asPayload = (r) => (r.bytes ? r.bytes : Buffer.from(JSON.stringify(r.json)));
     const ctype = (r) => ({ 'content-type': r.bytes ? 'application/octet-stream' : 'application/json' });
@@ -291,6 +293,10 @@ async function startStub(scn, trigger) {
   };
 }
 
+// How long a held target response waits for the server to close it after a
+// cancel: 1 s real = 100 s virtual, under the 120 s request deadline (so a
+// server that ignores the cancel still gets its answer, as with a short hold).
+const CANCEL_HOLD_MS = 1000;
 const sleepReal = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── one server process ───────────────────────────────────────────────────
@@ -385,8 +391,9 @@ async function runImpl(implName, scn) {
   let triggered;
   const triggeredP = new Promise((r) => { triggered = r; });
   const go = new Promise((r) => { release = r; });
-  const trigger = async () => {
-    if (triggeredAt == null) { triggeredAt = Date.now(); triggered(); }
+  let held = null; // the stub entry whose response is held at the trigger
+  const trigger = async (entry) => {
+    if (triggeredAt == null) { triggeredAt = Date.now(); held = entry; triggered(); }
     await go;
   };
   const stub = await startStub(scn, trigger);
@@ -417,7 +424,12 @@ async function runImpl(implName, scn) {
         rec.triggerSentAt = Date.now();
         if (scn.mode.startsWith('cancel')) {
           srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: scn.id, reason: 'diff' } });
-          await sleepReal(30);
+          // The held response is released only once the server closed it (it
+          // acted on the cancel) or after CANCEL_HOLD_MS (it did not): so a
+          // server that honours cancels can never see the held answer, and its
+          // request count at the cancel is exactly the target (no grace window).
+          await Promise.race([held ? held.closedP : Promise.resolve(), sleepReal(CANCEL_HOLD_MS)]);
+          rec.heldClosedByServer = !!(held && held.closed);
           rec.releasedAt = Date.now();
           release();
           await sleepReal(SETTLE_MS);
