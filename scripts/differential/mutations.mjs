@@ -178,7 +178,10 @@ export function mutants(rows) {
     // base record is simply a different (SAME or DIFF) comparison.
     if (row.status === 'DOCUMENTED') {
       for (const [name, applies, mutate] of BASE_OPERATORS) {
-        if (applies(row)) out.push({ name: `${name} @ ${row.s.name}`, s: row.s, b: mutate(row), h: row.h });
+        if (!applies(row)) continue;
+        const b = mutate(row);
+        if (JSON.stringify(b) === JSON.stringify(row.b)) continue; // not a mutation (e.g. a retry already repeats the body)
+        out.push({ name: `${name} @ ${row.s.name}`, s: row.s, b, h: row.h });
       }
     }
     const own = RULE_INDEX.get(scenarioKey(row.s, row.b));

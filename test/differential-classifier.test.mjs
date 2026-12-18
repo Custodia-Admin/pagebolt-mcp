@@ -54,9 +54,11 @@ test('rule table: GUIDANCE needs base isError, ACCEPTED_NO_RESUBMIT only record_
 });
 
 test('CANCEL is exact: an extra request inside the old 15 ms grace window is rejected (review r4, harness 1)', () => {
-  const r = rows.find((x) => x.rules.includes('CANCEL'));
-  assert.ok(r, 'a recorded CANCEL row');
-  const next = r.b.requests[r.s.target] || r.b.requests[r.s.target - 1];
+  // A row where base itself went on past the target, so the extra request is
+  // exactly what base sent next (the reviewer's construction).
+  const r = rows.find((x) => x.rules.includes('CANCEL') && x.b.requests.length > x.s.target);
+  assert.ok(r, 'a recorded CANCEL row where base sent more requests after the target');
+  const next = r.b.requests[r.s.target];
   for (const dt of [0, 5, 15]) {
     const h = structuredClone(r.h);
     h.requests.push({ ...structuredClone(next), at: h.triggeredAt + dt });
