@@ -152,14 +152,36 @@ function throwIfCancelled() {
 }
 
 /**
- * The body of an accepted (2xx) non-GET answer could not be read (`cause`:
- * connection reset, invalid JSON) or lacked what was needed (`what`). Never resent.
+ * PageBolt accepted (2xx) a non-GET request earlier in this call, and its
+ * answer could not be read (`cause`: connection reset, invalid JSON) or lacked
+ * what was needed (`what`). Never resent.
  */
-function acceptedBodyError(status, cause, what = `its response body could not be read (${cause && (cause.message || cause)})`) {
-  const err = new Error(`PageBolt API error: PageBolt accepted the request (HTTP ${status}) but ${what}. ` +
+function acceptedBodyError(status, cause, what = cause
+  ? `its response body could not be read (${cause.message || cause})`
+  : 'this call tried to send it again') {
+  return new Error(`PageBolt API error: PageBolt accepted the request (HTTP ${status}) but ${what}. ` +
     'The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again.');
-  err.accepted = true;
-  return err;
+}
+
+/**
+ * The billing invariant, enforced per tool call (ctx.ledger): after a billable
+ * (non-GET) request, the call may send another one only through a transition
+ * base 31fb519 also takes, chosen only from what base saw: no response at all
+ * (base's request deadline before the headers, a network error), or the
+ * received status plus its error body. A received status is latched and never
+ * discarded. Terminal, with zero further non-GET requests: a 2xx (PageBolt
+ * accepted the work, whatever happens to its body afterwards) and a client
+ * cancel. Throws when the next non-GET send is not allowed.
+ */
+function assertMaySend(ctx, method) {
+  if (ctx && ctx.signal && ctx.signal.aborted) {
+    if (ctx.ledger.terminal === null) ctx.ledger.terminal = 'cancelled';
+    throw cancelledError();
+  }
+  if (method === 'GET' || !ctx || ctx.ledger.terminal === null) return;
+  throw ctx.ledger.terminal === 'accepted'
+    ? acceptedBodyError(ctx.ledger.status, ctx.ledger.readError)
+    : cancelledError();
 }
 
 async function callApi(endpoint, options = {}) {
@@ -180,7 +202,7 @@ async function callApi(endpoint, options = {}) {
 
   let lastError;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    if (cancel && cancel.aborted) throw cancelledError();
+    assertMaySend(ctx, method);
     // Guidance describes the final attempt only: forget an earlier attempt's
     // HTTP error (a 401 followed by a retry that times out is a timeout).
     if (ctx) ctx.lastApiError = null;
@@ -205,14 +227,17 @@ async function callApi(endpoint, options = {}) {
     try {
       const res = await fetch(url, { method, headers, body, signal: controller.signal });
       clearTimeout(timer);
+      const billable = ctx && method !== 'GET';
+      if (billable) ctx.ledger.status = res.status;
 
       if (res.ok) {
         if (ctx) ctx.lastApiError = null;
         handedOff = true;
-        // Accepted (2xx) non-GET: PageBolt has queued or done the work, so the
-        // request must never be sent again (errors reading this body carry
-        // `accepted`, and callers must not fall back to another submission).
-        return guardBody(res, { signal: controller.signal, release: dispose, ctx, endpoint, method, acceptedStatus: method === 'GET' ? null : res.status });
+        // Accepted (2xx) non-GET: PageBolt has queued or done the work, so no
+        // further non-GET request leaves this call (assertMaySend), whatever
+        // happens to this body and whatever a caller's fallback decides.
+        if (billable) ctx.ledger.terminal = 'accepted';
+        return guardBody(res, { signal: controller.signal, release: dispose, ctx, endpoint, method, accepted: billable });
       }
 
       if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES) {
@@ -249,7 +274,7 @@ async function callApi(endpoint, options = {}) {
     } catch (err) {
       clearTimeout(timer);
       release();
-      if (cancel && cancel.aborted) throw cancelledError();
+      if (cancel && cancel.aborted) assertMaySend(ctx, method); // throws: cancelled is terminal
       if (err.name === 'AbortError') {
         throw new Error(`PageBolt API error: request timed out after ${timeoutMs / 1000}s. The target site may be slow or unresponsive.`);
       }
@@ -276,7 +301,7 @@ async function callApi(endpoint, options = {}) {
  * responses whose body is never read. Inside a tool call each parsed JSON body
  * is kept (structuredContent is built from them).
  */
-function guardBody(res, { signal, release, ctx, endpoint, method, acceptedStatus = null }) {
+function guardBody(res, { signal, release, ctx, endpoint, method, accepted = false }) {
   if (ctx) ctx.releases.push(release);
   const guard = (read) => async (...args) => {
     let onAbort;
@@ -291,12 +316,9 @@ function guardBody(res, { signal, release, ctx, endpoint, method, acceptedStatus
       return await Promise.race([reading, aborted]);
     } catch (err) {
       const e = signal.aborted ? cancelledError() : err;
-      // Reading an accepted answer failed: mark it so that no caller resubmits
-      // the request (see record_video's sync fallback). The message is kept.
-      if (acceptedStatus && e && typeof e === 'object' && !e.cancelled) {
-        e.accepted = true;
-        e.acceptedStatus = acceptedStatus;
-      }
+      // Reading an accepted answer failed: kept for the refusal message if a
+      // caller then tries to submit again (see record_video's sync fallback).
+      if (accepted && !(e && e.cancelled)) ctx.ledger.readError = e;
       throw e;
     } finally {
       if (onAbort) signal.removeEventListener('abort', onAbort);
@@ -866,6 +888,8 @@ async function runTool(name, handler, args, extra) {
     facts: {},
     lastApiError: null,
     releases: [],
+    // Billing ledger for this call (see assertMaySend).
+    ledger: { status: null, terminal: null, readError: null },
   };
   return callContext.run(ctx, async () => {
     const started = Date.now();
@@ -1655,15 +1679,9 @@ server.tool(
       } catch (asyncErr) {
         // An ElevenLabs refusal (bad key, voice, credits) is final: retrying sync would only repeat it.
         if (/\[elevenlabs_/.test(asyncErr.message || '')) throw asyncErr;
-        // PageBolt already accepted the job (2xx) and only its response body failed:
-        // a synchronous resubmission would render and charge the video twice.
-        if (asyncErr.cancelled) throw asyncErr;
-        if (asyncErr.accepted) {
-          throw /accepted the request/.test(asyncErr.message || '')
-            ? asyncErr
-            : acceptedBodyError(asyncErr.acceptedStatus || 202, asyncErr);
-        }
         // Async likely unavailable (older API / plan) — fall back to sync.
+        // (callApi refuses this second POST if the enqueue was accepted (2xx)
+        // or the call was cancelled: see assertMaySend.)
         return await recordSync();
       }
 

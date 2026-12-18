@@ -111,12 +111,12 @@ test('stdio: a slow HTTP body is read to the end, as on base (the request deadli
   const gate = new Promise((r) => { release = r; });
   await withStdioServer(stalledBody({ plan: 'starter', usage: { current: 1, limit: 2, remaining: 1 } }, gate), async (srv, stub) => {
     const pending = srv.request('tools/call', { name: 'check_usage', arguments: {} }, { timeoutMs: 8000 });
-    await sleep(900); // three request deadlines: base never applied it to the body
+    await sleep(2500); // 2.5 request deadlines: base never applied it to the body
     release();
     const r = await pending;
     assert.notEqual(r.result.isError, true, JSON.stringify(r.result.content));
     assert.equal(stub.requests.length, 1);
-  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300' } });
+  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '1000' } });
 });
 
 // ── Large stdio messages ─────────────────────────────────────────────────

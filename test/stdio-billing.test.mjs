@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { withStdioServer } from './helpers/stdio-client.mjs';
+import { withClient, jsonResponse } from './helpers/harness.mjs';
 
 const NAV = [{ action: 'navigate', url: 'https://example.com' }];
 const ENV = { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '1000', PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' };
@@ -98,4 +99,54 @@ test('stdio: an accepted (202) enqueue without a job id is not resubmitted synch
     assert.match(r.result.content[0].text, /accepted the request \(HTTP 202\)[\s\S]*no job id[\s\S]*not resent/);
     assert.deepEqual(readdirSync(work), []);
   }, { env: ENV });
+});
+
+// The invariant is enforced in callApi (per-call ledger), not by the shape of
+// the error a caller sees: after a 2xx to a non-GET request, no further non-GET
+// request leaves the same tool call, however reading the body failed.
+const BODY_FAILURES = [
+  ['TypeError("terminated") (undici body timeout / reset)', () => { throw new TypeError('terminated'); }],
+  ['SyntaxError (invalid JSON)', () => { throw new SyntaxError('Unexpected end of JSON input'); }],
+  ['a thrown string', () => { throw 'boom'; }], // eslint-disable-line no-throw-literal
+];
+
+for (const [label, fail] of BODY_FAILURES) {
+  test(`ledger: record_video async enqueue accepted (202), body read fails with ${label}: one POST, no sync resubmission`, async () => {
+    await withClient((call) => {
+      if (call.method === 'POST' && call.body.async === true) {
+        return { ...jsonResponse({}, { status: 202 }), json: async () => fail(), text: async () => fail(), arrayBuffer: async () => fail() };
+      }
+      return jsonResponse({ data: Buffer.from('SECOND-RENDER').toString('base64'), format: 'mp4' });
+    }, async (client, calls) => {
+      const r = await client.callTool({ name: 'record_video', arguments: { steps: NAV } });
+      assert.deepEqual(calls.map((c) => `${c.method} ${c.url.replace(/^https:\/\/pagebolt\.dev/, '')}`), ['POST /api/v1/video'], 'one POST only');
+      assert.equal(r.isError, true);
+      assert.match(r.content[0].text, /accepted the request \(HTTP 202\)[\s\S]*not resent/, r.content[0].text);
+    });
+  });
+}
+
+const FIRST_POSTS = [
+  ['take_screenshot', { url: 'https://example.com' }],
+  ['generate_pdf', { url: 'https://example.com' }],
+  ['create_og_image', { title: 'Hi' }],
+  ['run_sequence', { steps: [...NAV, { action: 'screenshot', name: 's' }] }],
+  ['record_video', { steps: NAV, saveTo: 'rec.mp4' }],
+  ['inspect_page', { url: 'https://example.com' }],
+  ['observe_page', { url: 'https://example.com' }],
+  ['export_sequence', { name: 'S', save: true, steps: NAV }],
+  ['import_agent_trace', { trace: NAV, save: false }],
+  ['act_on_page', { url: 'https://example.com', goal: 'Find pricing' }],
+  ['visual_diff', { url_a: 'https://a.example.com', url_b: 'https://b.example.com' }],
+  ['create_session', {}],
+  ['destroy_session', { session_id: 'ses_1' }],
+];
+
+test('ledger: for every tool, a 2xx non-GET whose body fails is never followed by another non-GET request', async () => {
+  for (const [tool, args] of FIRST_POSTS) {
+    await withClient(() => ({ ...jsonResponse({}, { status: 200 }), json: async () => { throw new TypeError('terminated'); }, text: async () => { throw new TypeError('terminated'); }, arrayBuffer: async () => { throw new TypeError('terminated'); } }), async (client, calls) => {
+      await client.callTool({ name: tool, arguments: args });
+      assert.equal(calls.filter((c) => c.method !== 'GET').length, 1, `${tool}: ${JSON.stringify(calls.map((c) => `${c.method} ${c.url}`))}`);
+    });
+  }
 });

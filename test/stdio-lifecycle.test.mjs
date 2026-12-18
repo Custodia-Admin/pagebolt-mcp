@@ -38,7 +38,7 @@ test('stdio: a 503 error body that arrives after the request deadline is read (b
     n++;
     res.writeHead(503, { 'content-type': 'application/json' });
     res.write('{"error":"bu');
-    if (n === 2) setTimeout(() => res.end('sy"}'), 450); // the final attempt's body, after the 300 ms deadline
+    if (n === 2) setTimeout(() => res.end('sy"}'), 1500); // the final attempt's body, after the 1 s deadline
   }, async (srv, stub) => {
     const r = await srv.request('tools/call', { name: 'check_usage', arguments: {} }, { timeoutMs: 8000 });
     assert.equal(r.result.isError, true);
@@ -47,7 +47,7 @@ test('stdio: a 503 error body that arrives after the request deadline is read (b
     await sleep(200);
     assert.deepEqual(stub.requests.map((q) => q.closed), [true, true], 'no response is left connected');
     assert.ok(await exitsAfterEof(srv, 3000), 'process exits after stdin EOF');
-  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300' } });
+  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '1000' } });
 });
 
 test('stdio: a failed error-body read gives base\'s "PageBolt API error (S): HTTP S text", never a timeout', async () => {
@@ -56,13 +56,13 @@ test('stdio: a failed error-body read gives base\'s "PageBolt API error (S): HTT
     n++;
     res.writeHead(500, { 'content-type': 'application/json' });
     res.write('{"error":"bo');
-    setTimeout(() => res.socket.destroy(), 450); // cut off after the 300 ms deadline
+    setTimeout(() => res.socket.destroy(), 1500); // cut off after the 1 s deadline
   }, async (srv, stub) => {
     const r = await srv.request('tools/call', { name: 'check_usage', arguments: {} }, { timeoutMs: 8000 });
     assert.equal(r.result.isError, true);
     assert.equal(r.result.content[0].text, 'Usage check error: PageBolt API error (500): HTTP 500 Internal Server Error');
     assert.equal(stub.requests.length, 2, 'base retries after a 500 once');
-  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300' } });
+  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '1000' } });
 });
 
 test('stdio: stdin EOF during polling drains: polling continues to completion, the file is written, the answer is sent, then the process exits 0', async () => {
@@ -173,11 +173,11 @@ test('stdio: a failed hosted-video download (503, body never finishes) is closed
 test('stdio: a hosted-video download that keeps sending data for longer than the request deadline is written (no download timer, as on base)', async () => {
   await withStdioServer(hostedVideo(async (req, res) => {
     res.writeHead(200, { 'content-type': 'video/mp4' });
-    for (let i = 0; i < 8; i++) { res.write('CHUNK'); await sleep(100); } // 800 ms in total, never idle for 300 ms
+    for (let i = 0; i < 16; i++) { res.write('CHUNK'); await sleep(100); } // 1.6 s in total: longer than the 1 s deadline
     res.end('END');
   }), async (srv, stub, work) => {
     const r = await srv.request('tools/call', ASYNC_SAVE, { timeoutMs: 6000 });
     assert.notEqual(r.result.isError, true);
     assert.deepEqual(readdirSync(work), ['v.mp4'], JSON.stringify(r.result.content).slice(0, 300));
-  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300', PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
+  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '1000', PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
 });

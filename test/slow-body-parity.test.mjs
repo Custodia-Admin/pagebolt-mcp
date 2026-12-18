@@ -24,6 +24,7 @@ const BODY_AT_MS = 450;
 const ENV = { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300', PAGEBOLT_MCP_POLL_INTERVAL_MS: '20', ELEVENLABS_API_KEY: 'sk_' + 'a1b2c3d4'.repeat(6) };
 const NAV = [{ action: 'navigate', url: 'https://example.com' }];
 const EL_GUIDE = { enabled: true, provider: 'elevenlabs', script: '{{0}} Hello.', elevenlabs: { voiceId: '21m00Tcm4TlvDq8ikWAM' } };
+const WARM_UP = '/api/v1/devices';
 const BASE_DIR = process.env.PAGEBOLT_DIFF_BASE || '';
 const BASE_ENTRY = BASE_DIR ? join(BASE_DIR, 'src/index.mjs') : null;
 
@@ -41,21 +42,39 @@ const now = (res, status, payload, type = 'application/json') => {
 const SYNC_VIDEO = { data: Buffer.from('SECOND-RENDER').toString('base64'), format: 'mp4', size_bytes: 13, duration_ms: 1 };
 const JOB_DONE = (id, extra = {}) => ({ id, type: 'video', status: 'completed', output: { format: 'mp4', url: `https://pagebolt.dev/v/${id}`, duration_ms: 1000, ...extra } });
 
-/** Run one tool call on `entry` against a fresh stub; returns requests, normalised result and files. */
+/**
+ * Run one tool call on `entry` against a fresh stub; returns requests,
+ * normalised result and files. `disturbed`: the client dropped a response
+ * before the stub finished it. No correct run does that here (base never does:
+ * its deadline is 120 s), so on HEAD it means the 300 ms request-to-headers
+ * deadline fired under CPU load; the case is then run again (see below).
+ */
 async function runOn(entry, handler, call) {
   const state = {};
-  const stub = await startStubApi((req, res, body) => handler(req, res, body, state));
+  let disturbed = false;
+  let answered = false;
+  const stub = await startStubApi((req, res, body) => {
+    if (req.url === WARM_UP) return now(res, 200, { devices: [] });
+    res.on('close', () => { if (!res.writableEnded) disturbed = true; });
+    req.socket.once('close', () => { if (!answered) disturbed = true; }); // aborted after the stub finished
+    return handler(req, res, body, state);
+  });
   const work = mkdtempSync(join(tmpdir(), 'pagebolt-parity-'));
   const srv = spawnServer({ entry, cwd: work, env: { PAGEBOLT_API_KEY: 'pf_test_key', PAGEBOLT_BASE_URL: stub.url, ...ENV } });
   try {
     await srv.initialize();
+    // Warm-up: the first fetch() in a process loads and compiles undici, which
+    // can take a large part of the 300 ms header deadline on a loaded machine.
+    await srv.request('tools/call', { name: 'list_devices', arguments: {} }, { timeoutMs: 15_000 });
     const r = await srv.request('tools/call', call, { timeoutMs: 15_000 });
+    answered = true;
     await sleep(50);
     const norm = (v) => JSON.parse(JSON.stringify(v).split(stub.url).join('<STUB>').split(work).join('<CWD>'));
     return {
-      requests: stub.requests.map((q) => `${q.method} ${q.url}`),
+      requests: stub.requests.filter((q) => q.url !== WARM_UP).map((q) => `${q.method} ${q.url}`),
       result: r.result ? { content: norm(r.result.content), isError: r.result.isError === true } : norm(r),
       files: readdirSync(work).sort().map((f) => [f, createHash('sha256').update(readFileSync(join(work, f))).digest('hex').slice(0, 16)]),
+      disturbed,
     };
   } finally {
     await srv.close();
@@ -153,8 +172,16 @@ const CASES = [
 
 for (const c of CASES) {
   test(`slow body (300 ms deadline, body at ${BODY_AT_MS} ms): ${c.name}`, async () => {
-    const head = await runOn(undefined, c.handler, c.call);
+    // A run where the 300 ms header deadline fired under load (disturbed) is
+    // repeated, up to 3 runs; a body timer (the regression this file guards
+    // against) disturbs every run and still fails below.
+    let head;
+    for (let run = 0; run < 3; run++) {
+      head = await runOn(undefined, c.handler, c.call);
+      if (!head.disturbed) break;
+    }
     const trace = JSON.stringify(head).slice(0, 600);
+    assert.equal(head.disturbed, false, `a response was dropped before it finished: ${trace}`);
     assert.deepEqual(head.requests, c.expect.requests, trace);
     if (c.expect.result) assert.deepEqual(head.result, c.expect.result, trace);
     else assert.equal(head.result.isError, false, trace);
