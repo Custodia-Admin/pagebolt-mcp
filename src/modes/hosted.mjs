@@ -477,6 +477,9 @@ export function hostedProfile(h) {
     const deadline = started + maxS * 1000;
     let job = null;
     for (let polls = 0; polls < 4; polls++) {
+      // Never start a poll once the budget is (nearly) spent: each poll may
+      // itself wait up to the rest of the budget, never past it.
+      if (polls > 0 && deadline - Date.now() < 1000) return job;
       const remainingS = Math.floor((deadline - Date.now()) / 1000);
       const waitS = Math.max(0, Math.min(HOSTED_MAX_WAIT_S, remainingS));
       const asked = Date.now();
@@ -486,7 +489,12 @@ export function hostedProfile(h) {
       const left = deadline - Date.now();
       if (left < 1000) return job;
       const answeredEarly = Date.now() - asked < (waitS - 1) * 1000;
-      if (answeredEarly) await sleep(Math.min(5000, left), cancel);
+      if (answeredEarly) {
+        // An API without long poll: pause, but leave >= 1 s of budget for the next poll.
+        const pause = Math.min(5000, left - 1000);
+        if (pause <= 0) return job;
+        await sleep(pause, cancel);
+      }
     }
     return job;
   }

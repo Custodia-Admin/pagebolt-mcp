@@ -674,3 +674,24 @@ test('inline limit: policy.inlineMaxBytes sets the one limit for every tool', as
     await server.close();
   }
 });
+
+// ─── Review round 1: no GET after the wait budget ────────────────
+test('6: record_video starts no job GET after its wait budget (API answers early, job keeps running)', async () => {
+  let started;
+  const gets = [];
+  await withServer({
+    handler: (c) => {
+      if (c.method === 'POST') { started = Date.now(); return reply({ job_id: 'job_b', status: 'queued' }, { status: 202 }); }
+      gets.push(Date.now() - started);
+      return reply({ id: 'job_b', type: 'video', status: 'processing' }); // no long poll: answers at once
+    },
+  }, async (client) => {
+    const t0 = Date.now();
+    const r = await client.callTool({ name: 'record_video', arguments: { steps: STEPS, wait_s: 2 } });
+    const took = Date.now() - t0;
+    assert.equal(r.structuredContent.status, 'processing');
+    assert.ok(gets.length >= 1, 'at least one poll');
+    for (const ms of gets) assert.ok(ms < 2000, `a GET started at ${ms} ms, after the 2 s budget (${JSON.stringify(gets)})`);
+    assert.ok(took < 2500, `returned after ${took} ms`);
+  });
+});
