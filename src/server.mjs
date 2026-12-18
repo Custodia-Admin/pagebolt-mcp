@@ -28,7 +28,7 @@ import {
   acceptedBodyError, createHttpClient, REQUEST_TIMEOUT_MS,
 } from './http.mjs';
 import { saveLocalFile } from './delivery/local.mjs';
-import { hostedProfile, hostedTimeoutMs, hostedRetryAfterError, checkHostedOptions } from './modes/hosted.mjs';
+import { hostedProfile, hostedTimeoutMs, hostedHttpPolicy, checkHostedOptions } from './modes/hosted.mjs';
 
 // Single source of truth for the version: package.json (also read by server.json's
 // release check, see test/metadata.test.mjs). The fallback only matters for
@@ -845,13 +845,9 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext }
     baseUrl,
     userAgent,
     fetch: pinnedFetch,
-    timeoutMs: (endpoint, method) => hostedTimeoutMs(endpoint, method),
     missingKeyMessage: 'This hosted PageBolt MCP connection has no API key.',
-    policy: {
-      retryAfterError: hostedRetryAfterError,
-      acceptedBodyFactor: 1,
-      extraHeaders: rc.clientIp ? { 'X-Forwarded-For': rc.clientIp } : null,
-    },
+    // Every hosted deadline, cap and retry rule (src/modes/hosted.mjs).
+    policy: hostedHttpPolicy({ clientIp: rc.clientIp }),
   });
   const deps = {
     mode: 'hosted',

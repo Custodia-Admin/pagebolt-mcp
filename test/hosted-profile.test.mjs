@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createPageboltServer } from '../src/server.mjs';
 import { createHttpClient } from '../src/http.mjs';
-import { hostedTimeoutMs, hostedRetryAfterError, idempotencyKeyFor, HOSTED_MAX_WAIT_S } from '../src/modes/hosted.mjs';
+import { hostedTimeoutMs, hostedHttpPolicy, idempotencyKeyFor, HOSTED_MAX_WAIT_S, HOSTED_MAX_RESPONSE_BYTES } from '../src/modes/hosted.mjs';
 import { withServer, stubApi, reply, textOf, HOSTED_CALLS, HOSTED_KEY } from './helpers/hosted.mjs';
 
 const STEPS = [{ action: 'navigate', url: 'https://example.com' }];
@@ -233,8 +233,8 @@ test('8: a timed-out POST is never retried (hosted)', async () => {
     const client = createHttpClient({
       apiKey: 'k', baseUrl: 'http://api.test', userAgent: 'ua',
       fetch: (url, init) => { calls++; return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))); },
-      timeoutMs: hostedTimeoutMs, missingKeyMessage: 'x',
-      policy: { retryAfterError: hostedRetryAfterError, acceptedBodyFactor: 1 },
+      timeoutMs: () => { throw new Error('hosted must take its deadline from the policy'); }, missingKeyMessage: 'x',
+      policy: hostedHttpPolicy(),
     });
     const p = client.callApi('/api/v1/screenshot', { method: 'POST', body: {} });
     const settled = p.then(() => 'resolved', (e) => e.message);
@@ -394,4 +394,80 @@ test('hosted: a 401 gives connection guidance, not env-var guidance', async () =
     assert.match(textOf(r), /How to fix: .*Authorization: Bearer/);
     assert.doesNotMatch(textOf(r), /PAGEBOLT_API_KEY/);
   });
+});
+
+// ─── Hosted-only limits live in cfg.policy (stdio passes none) ───
+test('policy: every hosted deadline, cap and retry rule is a field of hostedHttpPolicy', () => {
+  const p = hostedHttpPolicy({ clientIp: '198.51.100.1' });
+  assert.equal(p.timeoutMs, hostedTimeoutMs);
+  assert.equal(p.bodyDeadline, true);
+  assert.equal(p.acceptedBodyMs, 40_000);
+  assert.equal(p.maxResponseBytes, HOSTED_MAX_RESPONSE_BYTES);
+  assert.equal(HOSTED_MAX_RESPONSE_BYTES, 64 * 1024 * 1024);
+  assert.equal(typeof p.retryAfterError, 'function');
+  assert.deepEqual(p.extraHeaders, { 'X-Forwarded-For': '198.51.100.1' });
+  assert.ok(Object.isFrozen(p));
+  assert.equal(hostedHttpPolicy().extraHeaders, null);
+});
+
+/** A real fetch Response whose body sends `bytes` after `delayMs`. */
+function slowResponse(bytes, delayMs, { status = 200, contentLength } = {}) {
+  const body = new ReadableStream({
+    async start(c) {
+      await new Promise((r) => setTimeout(r, delayMs));
+      c.enqueue(new Uint8Array(bytes));
+      c.close();
+    },
+  });
+  const headers = { 'content-type': 'application/json' };
+  if (contentLength !== undefined) headers['content-length'] = String(contentLength);
+  return new Response(body, { status, headers });
+}
+
+function client(policy, respond, timeoutMs = 60) {
+  const calls = [];
+  const c = createHttpClient({
+    apiKey: 'k', baseUrl: 'http://api.test', userAgent: 'ua', missingKeyMessage: 'x',
+    timeoutMs: () => timeoutMs,
+    fetch: async (url, init) => { calls.push(init); return respond(init); },
+    policy,
+  });
+  return { c, calls };
+}
+
+test('policy: bodyDeadline true times out a stalled body; false clears the deadline at the headers', async () => {
+  const json = Buffer.from(JSON.stringify({ ok: 1 }));
+  const fast = { ...hostedHttpPolicy(), timeoutMs: () => 60 };
+  const a = client(fast, () => slowResponse(json, 200));
+  await assert.rejects(async () => (await a.c.callApi('/api/v1/usage')).json(), /timed out after 0.06s/);
+  const b = client({ ...fast, bodyDeadline: false }, () => slowResponse(json, 200));
+  assert.deepEqual(await (await b.c.callApi('/api/v1/usage')).json(), { ok: 1 });
+});
+
+test('policy: acceptedBodyMs bounds the body of an accepted POST, which is never resent', async () => {
+  const json = Buffer.from(JSON.stringify({ job_id: 'j' }));
+  const p = { ...hostedHttpPolicy(), timeoutMs: () => 1000, acceptedBodyMs: 50 };
+  const a = client(p, () => slowResponse(json, 300, { status: 202 }));
+  await assert.rejects(async () => (await a.c.callApi('/api/v1/video', { method: 'POST', body: {} })).json(), /accepted the request \(HTTP 202\) but its response body did not arrive within 0.05s/);
+  assert.equal(a.calls.length, 1);
+});
+
+test('policy: maxResponseBytes caps streamed and declared bodies (hosted); stdio (no policy) reads them whole', async () => {
+  const big = Buffer.from(JSON.stringify({ data: 'x'.repeat(5000) }));
+  const capped = { ...hostedHttpPolicy(), maxResponseBytes: 1024 };
+  const a = client(capped, () => slowResponse(big, 0));
+  await assert.rejects(async () => (await a.c.callApi('/api/v1/usage')).json(), /larger than 1024 bytes/);
+  const d = client(capped, () => slowResponse(big, 0, { contentLength: big.length }));
+  await assert.rejects(async () => (await d.c.callApi('/api/v1/usage')).json(), /larger than 1024 bytes/);
+  const post = client(capped, () => slowResponse(big, 0, { status: 202 }));
+  await assert.rejects(async () => (await post.c.callApi('/api/v1/video', { method: 'POST', body: {} })).json(), /larger than 1024 bytes/);
+  assert.equal(post.calls.length, 1, 'an over-cap accepted body is never resent');
+  const err = client(capped, () => slowResponse(big, 0, { status: 500 }));
+  await assert.rejects(err.c.callApi('/api/v1/usage'), /larger than 1024 bytes/);
+  assert.equal(err.calls.length, 1, 'an over-cap error body is not retried');
+  const small = client(capped, () => slowResponse(Buffer.from('{"ok":2}'), 0));
+  assert.deepEqual(await (await small.c.callApi('/api/v1/usage')).json(), { ok: 2 });
+  const stdio = client(undefined, () => slowResponse(big, 0), 1000);
+  assert.equal((await (await stdio.c.callApi('/api/v1/usage')).json()).data.length, 5000);
+  assert.equal(stdio.calls[0].redirect, undefined, 'stdio keeps fetch\'s default redirect handling');
 });

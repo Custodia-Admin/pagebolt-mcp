@@ -65,6 +65,73 @@ export const REQUEST_TIMEOUT_MS = 120_000;
 // and billable: its response body gets this many request timeouts (default
 // 600 s) to arrive, and it is never sent again, whatever happens to the body.
 const ACCEPTED_BODY_FACTOR = 5;
+// stdio: the request deadline stays armed through the response body (as on
+// feat/mcp-world-class 8917497). The #10 rework sets this to false (base
+// timing: the deadline is cleared when the headers arrive). Hosted mode never
+// reads it: its deadlines come only from cfg.policy.
+const STDIO_BODY_DEADLINE = true;
+
+/**
+ * Error for a response body larger than policy.maxResponseBytes (hosted
+ * only). Never retried; after an accepted POST it is an accepted-body error
+ * (never resent).
+ */
+function tooLargeError(maxBytes) {
+  const err = new Error(`PageBolt API error: the response is larger than ${maxBytes} bytes, more than this hosted server reads. Ask for less (fewer outputs, a smaller viewport, format "jpeg" or "webp").`);
+  err.noRetry = true;
+  err.tooLarge = true;
+  return err;
+}
+
+/**
+ * Cap the bytes read from a response body (hosted: policy.maxResponseBytes).
+ * A Content-Length above the cap fails before reading; a streamed body is read
+ * chunk by chunk and abandoned (reader cancelled) as soon as it passes the cap.
+ * A response without a stream (test doubles) keeps its own readers and is
+ * checked after reading text()/arrayBuffer().
+ */
+export function capBody(res, maxBytes) {
+  if (!(maxBytes > 0)) return res;
+  const declared = Number(res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : NaN);
+  const stream = res.body && typeof res.body.getReader === 'function' ? res.body : null;
+  const readCapped = async () => {
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      if (stream) stream.cancel().catch(() => {});
+      throw tooLargeError(maxBytes);
+    }
+    const reader = stream.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        reader.cancel().catch(() => {});
+        throw tooLargeError(maxBytes);
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)), total);
+  };
+  if (stream) {
+    res.arrayBuffer = async () => { const b = await readCapped(); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+    res.text = async () => (await readCapped()).toString('utf8');
+    res.json = async () => JSON.parse((await readCapped()).toString('utf8'));
+    res.blob = undefined;
+    return res;
+  }
+  const check = (read, size) => async (...args) => {
+    if (Number.isFinite(declared) && declared > maxBytes) throw tooLargeError(maxBytes);
+    const v = await read(...args);
+    if (size(v) > maxBytes) throw tooLargeError(maxBytes);
+    return v;
+  };
+  if (typeof res.text === 'function') res.text = check(res.text.bind(res), (v) => Buffer.byteLength(String(v)));
+  if (typeof res.arrayBuffer === 'function') res.arrayBuffer = check(res.arrayBuffer.bind(res), (v) => v.byteLength);
+  if (typeof res.json === 'function') res.json = check(res.json.bind(res), () => 0);
+  return res;
+}
 
 /**
  * The body of an accepted (2xx) non-GET answer did not arrive in time (`ms`),
@@ -139,7 +206,15 @@ export function guardBody(res, { signal, release, abortError, ctx, endpoint, met
  * @param {Function} cfg.fetch               fetch implementation (resolved per call)
  * @param {Function} cfg.timeoutMs           (endpoint, method) => request deadline in ms
  * @param {string} cfg.missingKeyMessage     error text when no key is configured
- * @param {object} [cfg.policy]              hosted-mode policy (see modes/hosted.mjs); omitted = stdio
+ * @param {object} [cfg.policy]              hosted-mode policy (modes/hosted.mjs hostedHttpPolicy);
+ *                                           omitted = stdio. Every hosted-only limit lives here:
+ *   timeoutMs(endpoint, method)  request deadline (replaces cfg.timeoutMs)
+ *   bodyDeadline: boolean        keep that deadline armed while the body is read
+ *   acceptedBodyMs: number|null  deadline for the body of an accepted (2xx) POST (null: none)
+ *   maxResponseBytes: number     response body byte cap (0/absent: none)
+ *   retryAfterError(err, method) whether a failed attempt is retried (once)
+ *   extraHeaders: object|null    added to every request (X-Forwarded-For)
+ *   and redirects are never followed (redirect: 'manual', a 3xx is an error).
  */
 export function createHttpClient(cfg) {
   const { apiKey, baseUrl, userAgent, missingKeyMessage } = cfg;
@@ -165,7 +240,9 @@ export function createHttpClient(cfg) {
     const carriesElevenLabsKey = Object.keys(options.headers || {}).some((h) => h.toLowerCase() === 'x-elevenlabs-key');
     const ctx = callContext.getStore();
     const cancel = ctx && ctx.signal;
-    const timeoutMs = cfg.timeoutMs(endpoint, method, options);
+    const timeoutMs = policy ? policy.timeoutMs(endpoint, method) : cfg.timeoutMs(endpoint, method, options);
+    const bodyDeadline = policy ? policy.bodyDeadline === true : STDIO_BODY_DEADLINE;
+    const maxBytes = policy ? policy.maxResponseBytes : 0;
     const timeoutError = () => new Error(`PageBolt API error: request timed out after ${timeoutMs / 1000}s. The target site may be slow or unresponsive.`);
 
     let lastError;
@@ -202,6 +279,8 @@ export function createHttpClient(cfg) {
         // API origin only (a 3xx is answered as an error below).
         if (policy) init.redirect = 'manual';
         const res = await doFetch(url, init);
+        if (!bodyDeadline) clearTimeout(timer); // the deadline covers the headers only
+        if (maxBytes) capBody(res, maxBytes);
 
         if (policy && (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400))) {
           const redirectErr = new Error(`PageBolt API error (${res.status || 'redirect'}): the API answered with a redirect, which this server never follows (the API key is sent only to ${baseUrl}).`);
@@ -220,8 +299,8 @@ export function createHttpClient(cfg) {
           // fall back to another submission: errors reading this body carry
           // `accepted`). The body gets its own, longer deadline from now on.
           clearTimeout(timer);
-          const acceptedMs = timeoutMs * (policy ? policy.acceptedBodyFactor : ACCEPTED_BODY_FACTOR);
-          timer = setTimeout(() => controller.abort(), acceptedMs);
+          const acceptedMs = policy ? policy.acceptedBodyMs : timeoutMs * ACCEPTED_BODY_FACTOR;
+          if (acceptedMs > 0) timer = setTimeout(() => controller.abort(), acceptedMs);
           const acceptedAbortError = () => (cancel && cancel.aborted
             ? cancelledError()
             : acceptedBodyError(res.status, acceptedMs));
@@ -244,8 +323,9 @@ export function createHttpClient(cfg) {
           // Surface structured fields from PageBolt's clearer browser errors
           if (errJson.code) errorMsg += ` [${errJson.code}]`;
           if (errJson.hint) errorMsg += ` Hint: ${errJson.hint}`;
-        } catch {
+        } catch (readErr) {
           if (controller.signal.aborted) throw abortError();
+          if (readErr && readErr.tooLarge) throw readErr;
           errorMsg = `HTTP ${res.status} ${res.statusText}`;
         }
         const httpErr = new Error(`PageBolt API error (${res.status}): ${errorMsg}`);

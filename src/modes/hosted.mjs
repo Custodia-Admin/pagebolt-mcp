@@ -83,6 +83,32 @@ export function hostedRetryAfterError(err, method) {
   return method === 'GET';
 }
 
+/**
+ * Largest response body the hosted server reads from the API (64 MiB). The
+ * API's biggest answers are run_sequence/visual_diff JSON with base64 images;
+ * anything inline is further limited to 4 MB per item (delivery/hosted.mjs).
+ */
+export const HOSTED_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The HTTP policy of a hosted server (src/http.mjs cfg.policy). All hosted
+ * deadlines, caps and retry rules are here; stdio passes no policy and keeps
+ * its own timing.
+ */
+export function hostedHttpPolicy({ clientIp } = {}) {
+  return Object.freeze({
+    timeoutMs: hostedTimeoutMs,
+    // A shared server must not hold a socket for a stalled body: the request
+    // deadline covers the whole response, and an accepted POST's body gets the
+    // same deadline again once its 2xx headers are in (never resent).
+    bodyDeadline: true,
+    acceptedBodyMs: API_DEFAULT_TIMEOUT_MS + UPSTREAM_MARGIN_MS,
+    maxResponseBytes: HOSTED_MAX_RESPONSE_BYTES,
+    retryAfterError: hostedRetryAfterError,
+    extraHeaders: clientIp ? Object.freeze({ 'X-Forwarded-For': clientIp }) : null,
+  });
+}
+
 /** Validate the hosted-only options; returns the normalised request context. */
 export function checkHostedOptions({ apiKey, baseUrl, requestContext }) {
   if (!apiKey) throw new TypeError('createPageboltServer: mode "hosted" needs apiKey');
