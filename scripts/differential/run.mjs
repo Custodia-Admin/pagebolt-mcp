@@ -10,7 +10,7 @@
 //   (cd ../pagebolt-mcp-base && npm ci --omit=dev)
 //
 // For every scenario both servers are spawned over REAL stdio (node <entry>),
-// each against its own scripted local PageBolt stub on 127.0.0.1:39800-39899,
+// each against its own scripted local PageBolt stub on 127.0.0.1 (ephemeral port),
 // with timers compressed by the same factor (timewarp.mjs, x100: the 120 s
 // request deadline = 1.2 s real). The harness records per server: every HTTP
 // request (method, path, sha256 of the body), the JSON-RPC outcome for the
@@ -199,19 +199,14 @@ function buildMatrix() {
 }
 
 // ── stub server ──────────────────────────────────────────────────────────
-let nextPort = 39800;
+// An ephemeral port from the kernel: a fixed range collides with another
+// harness run on the same machine (seen on cat-bed: a concurrent review run).
 async function listen(server) {
-  for (let tries = 0; tries < 100; tries++) {
-    const port = nextPort;
-    nextPort = nextPort >= 39899 ? 39800 : nextPort + 1;
-    const ok = await new Promise((res) => {
-      const onErr = () => res(false);
-      server.once('error', onErr);
-      server.listen(port, '127.0.0.1', () => { server.off('error', onErr); res(true); });
-    });
-    if (ok) return port;
-  }
-  throw new Error('no free port in 39800-39899');
+  await new Promise((res, rej) => {
+    server.once('error', rej);
+    server.listen(0, '127.0.0.1', () => { server.off('error', rej); res(); });
+  });
+  return server.address().port;
 }
 
 /**

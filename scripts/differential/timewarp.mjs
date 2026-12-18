@@ -23,9 +23,17 @@ if (Number.isFinite(K) && K > 1) {
   // in both servers alike, by installing the same global Agent with only the
   // connect timeout raised (x K virtual = 10 s real). Every other undici timer
   // (keep-alive, the 300 s body timeout the matrix relies on) stays scaled.
-  const DISPATCHER = Symbol.for('undici.globalDispatcher.1');
+  // Node <= 24: fetch reads Symbol.for('undici.globalDispatcher.1'), an
+  // Agent. Node 26 (undici 8): fetch reads '...2', an Agent, and '...1' holds
+  // a compatibility wrapper around it. Replace each with the same kind.
   try { await fetch('data:,'); } catch { /* only creates the default dispatcher */ }
-  const Agent = globalThis[DISPATCHER] && globalThis[DISPATCHER].constructor;
-  if (typeof Agent !== 'function' || Agent.name !== 'Agent') throw new Error('timewarp: no undici global Agent to configure');
-  globalThis[DISPATCHER] = new Agent({ connect: { timeout: 10_000 * K } });
+  const D1 = Symbol.for('undici.globalDispatcher.1');
+  const D2 = Symbol.for('undici.globalDispatcher.2');
+  const isAgent = (d) => !!d && d.constructor && d.constructor.name === 'Agent';
+  const Agent = isAgent(globalThis[D2]) ? globalThis[D2].constructor : isAgent(globalThis[D1]) ? globalThis[D1].constructor : null;
+  if (!Agent) throw new Error('timewarp: no undici global Agent to configure');
+  const agent = new Agent({ connect: { timeout: 10_000 * K } });
+  if (globalThis[D2]) globalThis[D2] = agent;
+  if (isAgent(globalThis[D1])) globalThis[D1] = agent;
+  else if (globalThis[D1]) globalThis[D1] = new globalThis[D1].constructor(agent);
 }
