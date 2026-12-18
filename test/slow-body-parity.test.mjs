@@ -12,6 +12,12 @@
 // refusal must not become a timeout that falls back to a second (sync) POST;
 // a slow 500 must keep base's single retry and POST count; slow polls, slow
 // accepted POSTs, slow PDFs and paused downloads must deliver like base.
+//
+// PAGEBOLT_PARITY_REAL=1 runs the reviewer's real-time probes instead: the
+// default 120 s request deadline (no override), every body finishing at
+// 120.3 s, stdin closed right after the call is sent (the call must still be
+// answered: EOF drains), all cases concurrently, base and HEAD in parallel.
+// About 2.5 minutes; not part of npm test's defaults.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -20,8 +26,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnServer, startStubApi, sleep } from './helpers/stdio-client.mjs';
 
-const BODY_AT_MS = 450;
-const ENV = { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300', PAGEBOLT_MCP_POLL_INTERVAL_MS: '20', ELEVENLABS_API_KEY: 'sk_' + 'a1b2c3d4'.repeat(6) };
+const REAL = process.env.PAGEBOLT_PARITY_REAL === '1';
+const BODY_AT_MS = REAL ? 120_300 : 450;
+const CALL_TIMEOUT_MS = REAL ? 400_000 : 15_000;
+const ENV = { ...(REAL ? {} : { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300' }), PAGEBOLT_MCP_POLL_INTERVAL_MS: '20', ELEVENLABS_API_KEY: 'sk_' + 'a1b2c3d4'.repeat(6) };
 const NAV = [{ action: 'navigate', url: 'https://example.com' }];
 const EL_GUIDE = { enabled: true, provider: 'elevenlabs', script: '{{0}} Hello.', elevenlabs: { voiceId: '21m00Tcm4TlvDq8ikWAM' } };
 const WARM_UP = '/api/v1/devices';
@@ -56,7 +64,7 @@ async function runOn(entry, handler, call) {
   const stub = await startStubApi((req, res, body) => {
     if (req.url === WARM_UP) return now(res, 200, { devices: [] });
     res.on('close', () => { if (!res.writableEnded) disturbed = true; });
-    req.socket.once('close', () => { if (!answered) disturbed = true; }); // aborted after the stub finished
+    if (!REAL) req.socket.once('close', () => { if (!answered) disturbed = true; }); // aborted after the stub finished (with REAL, stdin EOF ends the process right after the answer)
     return handler(req, res, body, state);
   });
   const work = mkdtempSync(join(tmpdir(), 'pagebolt-parity-'));
@@ -66,7 +74,9 @@ async function runOn(entry, handler, call) {
     // Warm-up: the first fetch() in a process loads and compiles undici, which
     // can take a large part of the 300 ms header deadline on a loaded machine.
     await srv.request('tools/call', { name: 'list_devices', arguments: {} }, { timeoutMs: 15_000 });
-    const r = await srv.request('tools/call', call, { timeoutMs: 15_000 });
+    const pending = srv.request('tools/call', call, { timeoutMs: CALL_TIMEOUT_MS });
+    if (REAL) srv.child.stdin.end(); // the reviewer's probes closed stdin at once
+    const r = await pending;
     answered = true;
     await sleep(50);
     const norm = (v) => JSON.parse(JSON.stringify(v).split(stub.url).join('<STUB>').split(work).join('<CWD>'));
@@ -170,25 +180,34 @@ const CASES = [
   },
 ];
 
-for (const c of CASES) {
-  test(`slow body (300 ms deadline, body at ${BODY_AT_MS} ms): ${c.name}`, async () => {
-    // A run where the 300 ms header deadline fired under load (disturbed) is
-    // repeated, up to 3 runs; a body timer (the regression this file guards
-    // against) disturbs every run and still fails below.
-    let head;
-    for (let run = 0; run < 3; run++) {
-      head = await runOn(undefined, c.handler, c.call);
-      if (!head.disturbed) break;
-    }
-    const trace = JSON.stringify(head).slice(0, 600);
-    assert.equal(head.disturbed, false, `a response was dropped before it finished: ${trace}`);
-    assert.deepEqual(head.requests, c.expect.requests, trace);
-    if (c.expect.result) assert.deepEqual(head.result, c.expect.result, trace);
-    else assert.equal(head.result.isError, false, trace);
-    assert.deepEqual(head.files, c.expect.files, trace);
-    if (BASE_ENTRY && existsSync(BASE_ENTRY)) {
-      const base = await runOn(BASE_ENTRY, c.handler, c.call);
-      assert.deepEqual(head, base, `HEAD differs from base 31fb519: base ${JSON.stringify(base).slice(0, 600)}`);
-    }
+async function runCase(c) {
+  // A run where the 300 ms header deadline fired under load (disturbed) is
+  // repeated, up to 3 runs; a body timer (the regression this file guards
+  // against) disturbs every run and still fails below.
+  const withBase = BASE_ENTRY && existsSync(BASE_ENTRY);
+  let head;
+  let base = null;
+  for (let run = 0; run < 3; run++) {
+    [head, base] = await Promise.all([
+      runOn(undefined, c.handler, c.call),
+      withBase && (REAL || run === 0) ? runOn(BASE_ENTRY, c.handler, c.call) : Promise.resolve(base),
+    ]);
+    if (!head.disturbed) break;
+  }
+  const trace = JSON.stringify(head).slice(0, 600);
+  assert.equal(head.disturbed, false, `a response was dropped before it finished: ${trace}`);
+  assert.deepEqual(head.requests, c.expect.requests, trace);
+  if (c.expect.result) assert.deepEqual(head.result, c.expect.result, trace);
+  else assert.equal(head.result.isError, false, trace);
+  assert.deepEqual(head.files, c.expect.files, trace);
+  if (base) assert.deepEqual(head, base, `HEAD differs from base 31fb519: base ${JSON.stringify(base).slice(0, 600)}`);
+}
+
+const label = REAL ? 'default 120 s deadline, body at 120.3 s, stdin closed' : `300 ms deadline, body at ${BODY_AT_MS} ms`;
+if (REAL) {
+  test(`slow body (${label}): all cases concurrently`, { concurrency: true, timeout: 900_000 }, async (t) => {
+    await Promise.all(CASES.map((c) => t.test(c.name, () => runCase(c))));
   });
+} else {
+  for (const c of CASES) test(`slow body (${label}): ${c.name}`, () => runCase(c));
 }
