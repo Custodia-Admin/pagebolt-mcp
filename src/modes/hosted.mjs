@@ -297,7 +297,8 @@ PageBolt runs web capture and browser automation in its cloud browser. This is P
 - Act: run_sequence when you know the exact steps and selectors (cheaper, deterministic); act_on_page when you only know the outcome, e.g. "log in and open billing" (Starter+).
 - Record: record_video (returns a job; get_job for the result). Compare: visual_diff, or a "diff" step in run_sequence. Documents: generate_pdf, create_og_image.
 - Reuse: export_sequence (editable JSON / Saved Automations), import_agent_trace (browser-use / page-agent trace to sequence).
-- Cost per call: 1 request for take_screenshot, generate_pdf, create_og_image, inspect_page, observe_page, visual_diff; run_sequence 1 per output; record_video 3; act_on_page 2 + 1 per step. Free: list_devices, check_usage, list_jobs, get_job, export_sequence, import_agent_trace, list_elevenlabs_voices.
+- Cost per call: 1 request for take_screenshot, generate_pdf, create_og_image, inspect_page, observe_page, visual_diff; run_sequence 1 per output; record_video 3; act_on_page 2 + 1 per step. Free: list_devices, check_usage, export_sequence, import_agent_trace, list_elevenlabs_voices.
+- Job status (get_job, list_jobs) may count toward your plan's requests: prefer one get_job with wait_s over many short polls.
 
 ## Inspect before you interact
 Get selectors from inspect_page or observe_page before writing run_sequence or record_video steps. Never guess ("#submit" when the page has "#submitBtn").
@@ -329,7 +330,8 @@ const HOSTED_DESCRIPTIONS = {
   generate_pdf: 'Render a URL or HTML to PDF (paper size, margins, headers/footers, page ranges, scale). Returns a signed download link (resource link, expires) when PageBolt hosts the file, otherwise the PDF embedded in the result (up to 4 MiB). Writes no files. Costs 1 request.',
   take_screenshot: 'Capture a screenshot of a URL, HTML, or Markdown content. Supports device emulation, ad/chat/tracker blocking, metadata extraction, geolocation, timezone, styling (macOS/Windows frames, gradient/glass backgrounds, shadows), and more. Returns the image inline (PNG, JPEG, or WebP; up to 4 MiB). Costs 1 request.',
   record_video: `Record a professional demo video of a multi-step browser automation sequence (MP4/WebM/GIF with cursor highlighting, click effects, step notes, browser frame, backgrounds, narration). Enqueues a render job, waits up to wait_s seconds (max ${HOSTED_MAX_WAIT_S}) and returns {job_id, status, poll_after_s}; when it is done, the result carries a signed download link (expires within 1 hour; get_job gives a fresh one). If still rendering, call get_job with job_id and wait_s. Identical arguments return the same job (no second render or charge). Costs 3 API requests, charged only on success. BEST PRACTICE: 5-15 action steps, no wait steps between actions (pace handles timing), no zoom unless asked.`,
-  get_job: `Get one async job by id (e.g. a record_video render): its status, the error if it failed, and when completed its output with a FRESH signed download link (expires within 1 hour). wait_s (max ${HOSTED_MAX_WAIT_S}) waits server-side for the job to finish before answering. Free.`,
+  get_job: `Get one async job by id (e.g. a record_video render): its status, the error if it failed, and when completed its output with a FRESH signed download link (expires within 1 hour). wait_s (max ${HOSTED_MAX_WAIT_S}) waits server-side for the job to finish before answering. Job status requests may count toward your plan's requests: prefer one call with wait_s over many short polls.`,
+  list_jobs: 'List recent async jobs (e.g. videos enqueued by record_video): id, type, status, timestamps; failed jobs\' errors (untrusted). Use get_job for one job\'s output and a fresh download link. Job status requests may count toward your plan\'s requests.',
   list_elevenlabs_voices: 'List the voices in the user\'s OWN ElevenLabs account (bring your own key), to pick audioGuide.elevenlabs.voiceId for record_video with provider "elevenlabs". The key comes from the X-ElevenLabs-Key header of this MCP connection; PageBolt uses it for this call only and never stores it. Free.',
 };
 
@@ -864,5 +866,21 @@ export function hostedProfile(h) {
     };
   }
 
-  return { adaptTool, toolMeta, instructions: HOSTED_INSTRUCTIONS };
+  /**
+   * Prompts are shared with stdio; hosted has no session tools, so the
+   * capture-authenticated prompt loses its session advice. Any other prompt
+   * text passes unchanged (test: no session term in any hosted prompt variant).
+   */
+  function adaptPrompt(name, result) {
+    if (name !== 'capture-authenticated' || !result || !Array.isArray(result.messages)) return result;
+    const strip = (text) => text
+      .replace(', and prefer `create_session` + `session_id` so you authenticate once instead of resending it on every call', '')
+      .replace(/\n*\*\*Tip:\*\* For multiple authenticated captures, create_session once and reuse session_id so cookies\/auth persist across calls\./, '');
+    return {
+      ...result,
+      messages: result.messages.map((m) => (m.content && m.content.type === 'text' ? { ...m, content: { ...m.content, text: strip(m.content.text) } } : m)),
+    };
+  }
+
+  return { adaptTool, adaptPrompt, toolMeta, instructions: HOSTED_INSTRUCTIONS };
 }

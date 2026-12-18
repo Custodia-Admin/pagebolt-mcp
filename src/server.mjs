@@ -724,10 +724,12 @@ function toolRegistrar(mcp, cfg) {
   };
 }
 
-function promptRegistrar(mcp) {
+function promptRegistrar(mcp, cfg = {}) {
   return {
     prompt(name, description, argsSchema, cb) {
-      return mcp.registerPrompt(name, { title: PROMPT_TITLES[name], description, argsSchema }, cb);
+      // hosted: cfg.adaptPrompt rewrites the prompt result (no session advice); stdio: unchanged.
+      const handler = cfg.adaptPrompt ? async (...a) => cfg.adaptPrompt(name, await cb(...a)) : cb;
+      return mcp.registerPrompt(name, { title: PROMPT_TITLES[name], description, argsSchema }, handler);
     },
   };
 }
@@ -793,7 +795,7 @@ export function createPageboltServer(options = {}) {
   keepLegacyValidationErrors(srv);
   cancelAnyRequestId(srv);
   registerTools(toolRegistrar(srv, cfg), cfg.deps);
-  registerPrompts(promptRegistrar(srv));
+  registerPrompts(promptRegistrar(srv, cfg));
   registerResources(resourceRegistrar(srv), cfg.deps);
   return srv;
 }
@@ -903,6 +905,7 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext, 
     requestSignal: rc.signal,
     progressSink: rc.progress,
     adaptTool: profile.adaptTool,
+    adaptPrompt: profile.adaptPrompt,
     deps,
   };
 }

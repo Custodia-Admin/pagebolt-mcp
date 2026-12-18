@@ -695,3 +695,47 @@ test('6: record_video starts no job GET after its wait budget (API answers early
     assert.ok(took < 2500, `returned after ${took} ms`);
   });
 });
+
+// ─── Review round 1: hosted text never offers session tools or free polling ─
+const SESSION_TERMS = /create_session|list_sessions|destroy_session|session_id|persistent session/i;
+function strings(o, path, out) {
+  if (typeof o === 'string') out.push([path, o]);
+  else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) strings(v, `${path}.${k}`, out);
+  return out;
+}
+
+test('hosted text: tools, instructions and every prompt variant never mention session tools', async () => {
+  await withServer({ handler: stubApi() }, async (client) => {
+    const all = [];
+    for (const t of (await client.listTools()).tools) strings({ description: t.description, inputSchema: t.inputSchema }, t.name, all);
+    strings(client.getInstructions(), 'instructions', all);
+    for (const p of (await client.listPrompts()).prompts) {
+      const val = (a) => (a.name === 'url' ? 'https://example.com' : 'x');
+      const req = Object.fromEntries((p.arguments || []).filter((a) => a.required).map((a) => [a.name, val(a)]));
+      for (const args of [req, ...(p.arguments || []).filter((a) => !a.required).map((a) => ({ ...req, [a.name]: val(a) }))]) {
+        let r;
+        try { r = await client.getPrompt({ name: p.name, arguments: args }); } catch { continue; }
+        strings(r.messages, `prompt:${p.name}`, all);
+      }
+    }
+    assert.deepEqual(all.filter(([, s]) => SESSION_TERMS.test(s)).map(([p, s]) => `${p}: ${s.match(/.{0,50}(create_session|session_id|destroy_session|list_sessions|persistent session).{0,30}/i)[0]}`), []);
+  });
+});
+
+test('hosted text: job polling (get_job, list_jobs) is never called free', async () => {
+  await withServer({ handler: stubApi() }, async (client) => {
+    const tools = (await client.listTools()).tools;
+    for (const name of ['get_job', 'list_jobs']) assert.doesNotMatch(tools.find((t) => t.name === name).description, /\bfree\b/i, name);
+    const ins = client.getInstructions();
+    for (const line of ins.split('\n').filter((l) => /\bfree\b/i.test(l))) assert.doesNotMatch(line, /get_job|list_jobs/, line);
+    assert.match(ins, /get_job[^\n]*wait_s/);
+  });
+});
+
+test('stdio prompts and instructions are unchanged by the hosted adaptation', async () => {
+  await withServer({ mode: 'stdio', handler: stubApi() }, async (client) => {
+    const r = await client.getPrompt({ name: 'capture-authenticated', arguments: { url: 'https://example.com' } });
+    assert.match(r.messages[0].content.text, /create_session/);
+    assert.match(client.getInstructions(), /Free: list_devices, check_usage, list_jobs, get_job/);
+  });
+});
