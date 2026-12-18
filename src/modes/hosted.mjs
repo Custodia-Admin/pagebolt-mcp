@@ -40,6 +40,46 @@ export const HOSTED_POLL_AFTER_S = 5;
 export const HOSTED_OMITTED_TOOLS = Object.freeze(['create_session', 'list_sessions', 'destroy_session']);
 /** Top-level parameters that do not exist in hosted mode (files, sync/async switch, sessions). */
 export const HOSTED_OMITTED_PARAMS = Object.freeze(['saveTo', 'async', 'pollTimeoutMs', 'session_id']);
+/**
+ * Argument names refused anywhere in a hosted call, at any depth, including
+ * inside open containers (records, z.any values, the passthrough cookie
+ * object): the omitted parameters plus a key (apiKey) and a hosted file URL
+ * (file_url). Hosted mode takes credentials only from its connection.
+ */
+export const HOSTED_FORBIDDEN_KEYS = Object.freeze([...HOSTED_OMITTED_PARAMS, 'apiKey', 'file_url']);
+const FORBIDDEN_NORMALISED = new Set(HOSTED_FORBIDDEN_KEYS.map((k) => k.toLowerCase().replace(/[^a-z0-9]/g, '')));
+
+/**
+ * Inside open data (z.any values, keys of records of any, the cookie
+ * object's extra fields) a forbidden name is matched case- and
+ * separator-insensitively (api_key, API-KEY, sessionId); the keys of
+ * string maps (headers, variables, selectors, pronunciations: header and
+ * variable names the API never reads as parameters) only by exact name.
+ */
+export function isForbiddenKey(key, { exact = false } = {}) {
+  if (exact) return HOSTED_FORBIDDEN_KEYS.includes(key);
+  return FORBIDDEN_NORMALISED.has(String(key).toLowerCase().replace(/[^a-z0-9]/g, ''));
+}
+
+/** Report every forbidden key in `value` (any depth; iterative, so deep nesting cannot overflow). */
+function refuseForbidden(value, ctx, { exactTopLevel = false, skip = null } = {}) {
+  const stack = [[value, [], true]];
+  while (stack.length) {
+    const [v, path, top] = stack.pop();
+    if (Array.isArray(v)) {
+      for (let i = v.length - 1; i >= 0; i--) stack.push([v[i], [...path, i], false]);
+    } else if (v && typeof v === 'object') {
+      for (const [k, x] of Object.entries(v)) {
+        if (top && skip && skip.has(k)) continue;
+        if (isForbiddenKey(k, { exact: top && exactTopLevel })) {
+          ctx.addIssue({ code: 'custom', path: [...path, k], message: `"${k}" is not accepted in hosted mode, at any depth (no API keys, file paths, sessions or sync/async switches in arguments: this connection supplies the key, and results come back as links or inline)` });
+        } else if (!(top && exactTopLevel)) {
+          stack.push([x, [...path, k], false]);
+        }
+      }
+    }
+  }
+}
 
 // The API's per-route request timeouts (pagebolt src/server.js:208-212). The
 // hosted upstream deadline is that value + 5 s, so the API always answers
@@ -266,7 +306,11 @@ export function deepStrict(schema) {
       const shape = def.shape();
       const next = {};
       for (const [k, v] of Object.entries(shape)) next[k] = deepStrict(v);
-      return new Ctor({ ...def, shape: () => next, unknownKeys: def.unknownKeys === 'passthrough' ? 'passthrough' : 'strict' });
+      const obj = new Ctor({ ...def, shape: () => next, unknownKeys: def.unknownKeys === 'passthrough' ? 'passthrough' : 'strict' });
+      if (def.unknownKeys !== 'passthrough') return obj;
+      // An open object (the cookie): its extra fields are open data.
+      const known = new Set(Object.keys(next));
+      return obj.superRefine((val, ctx) => refuseForbidden(val, ctx, { skip: known }));
     }
     case 'ZodOptional': case 'ZodNullable': case 'ZodDefault': case 'ZodCatch': case 'ZodReadonly': case 'ZodBranded':
       return new Ctor({ ...def, innerType: deepStrict(def.innerType), ...(def.type ? { type: deepStrict(def.type) } : {}) });
@@ -274,8 +318,18 @@ export function deepStrict(schema) {
       return new Ctor({ ...def, type: deepStrict(def.type) });
     case 'ZodUnion':
       return new Ctor({ ...def, options: def.options.map(deepStrict) });
-    case 'ZodRecord':
-      return new Ctor({ ...def, valueType: deepStrict(def.valueType) });
+    case 'ZodRecord': {
+      // A record is an open container: its keys are checked too. Records of
+      // any value are open data (every key at any depth, variants included);
+      // string maps (headers, variables, ...) by exact name.
+      const vt = def.valueType && def.valueType._def ? def.valueType._def.typeName : '';
+      const anyValues = vt === 'ZodAny' || vt === 'ZodUnknown';
+      const rec = new Ctor({ ...def, valueType: anyValues ? def.valueType : deepStrict(def.valueType) });
+      return rec.superRefine((val, ctx) => refuseForbidden(val, ctx, { exactTopLevel: !anyValues }));
+    }
+    case 'ZodAny': case 'ZodUnknown':
+      // Open data outside a record: every key at any depth.
+      return schema.superRefine((val, ctx) => refuseForbidden(val, ctx));
     case 'ZodEffects':
       return new Ctor({ ...def, schema: deepStrict(def.schema) });
     case 'ZodDiscriminatedUnion': case 'ZodIntersection': case 'ZodTuple': case 'ZodLazy': case 'ZodPipeline':
@@ -333,6 +387,15 @@ export function conformTo(schema, value) {
     default:
       return undefined;
   }
+}
+
+/** export_sequence's audioGuide with a hosted provider description (the key comes from the connection, not ELEVENLABS_API_KEY). */
+function hostedExportAudioGuide(original) {
+  const inner = original.unwrap(); // ZodObject
+  const provider = withDescription(inner.shape.provider.unwrap(), {
+    description: 'TTS provider. "elevenlabs" = the user\'s own ElevenLabs account; the key is NEVER saved: at record time it comes from the X-ElevenLabs-Key header of the MCP connection.',
+  }).optional();
+  return withDescription(inner.extend({ provider }), original).optional();
 }
 
 function stripParams(shape) {
@@ -981,6 +1044,14 @@ export function hostedProfile(h) {
     };
   }
 
+  /** inspect_page / observe_page: the shared check names session_id, which hosted mode does not have. */
+  function requireUrlOrHtml(handler) {
+    return async (params, extra) => {
+      if (!params.url && !params.html) return { content: [{ type: 'text', text: 'Error: Either "url" or "html" is required.' }], isError: true };
+      return handler(params, extra);
+    };
+  }
+
   const WAIT_S = () => z.number().int().min(0).max(HOSTED_MAX_WAIT_S);
 
   /** toolRegistrar hook: drop, replace or tighten each tool for hosted mode. */
@@ -1008,6 +1079,8 @@ export function hostedProfile(h) {
         handler = getJob;
         break;
       case 'list_elevenlabs_voices': handler = listElevenLabsVoices; break;
+      case 'inspect_page': case 'observe_page': handler = requireUrlOrHtml(def.handler); break;
+      case 'export_sequence': shape = { ...shape, audioGuide: hostedExportAudioGuide(shape.audioGuide) }; break;
       default: break;
     }
     return {

@@ -1,0 +1,61 @@
+{
+  "_about": "Real argument shapes that must pass hosted validation unchanged (review round 2, MUST 3). Sources: pagebolt src/utils/pageAgentImport.js (supported entry shapes) and tests/page-agent-interop.test.js (page-agent traces); pagebolt integrations/page-agent-recorder/src/mapper.js (PageBolt-native steps it posts as a trace); browser-use action entries as its ActionModel dumps them ({action_name: params}, older 0.1.x params with xpath/has_sensitive_data, newer controller params with new_tab/while_holding_ctrl/clear_existing/num_pages/frame_element_index/tab_id/files_to_display); Cookie-Editor / EditThisCookie export fields for cookies.",
+  "traces": {
+    "page-agent": [
+      { "action": "navigate", "url": "https://example.com/login" },
+      { "action": "input", "index": 2, "text": "me@example.com" },
+      { "action": "click", "index": 1 },
+      { "action": "select", "index": 3, "value": "US" },
+      { "action": "press_key", "key": "enter" },
+      { "action": "wait", "seconds": 2 },
+      { "action": "scroll", "direction": "down", "amount": 400 }
+    ],
+    "page-agent-recorder (PageBolt-native steps)": [
+      { "action": "navigate", "url": "https://app.example.com/" },
+      { "action": "click", "selector": "#signin" },
+      { "action": "fill", "selector": "input[name=\"email\"]", "value": "me@example.com" },
+      { "action": "select", "selector": "select#country", "value": "US" },
+      { "action": "press_key", "key": "Enter" },
+      { "action": "scroll", "y": 600 }
+    ],
+    "browser-use 0.1.x": [
+      { "go_to_url": { "url": "https://example.com/login" } },
+      { "input_text": { "index": 2, "text": "me@example.com", "xpath": null, "has_sensitive_data": false } },
+      { "click_element": { "index": 1, "xpath": "html/body/div/form/button" } },
+      { "select_dropdown_option": { "index": 3, "text": "US" } },
+      { "send_keys": { "keys": "Enter" } },
+      { "scroll_down": { "amount": 300 } },
+      { "wait": { "seconds": 2 } },
+      { "open_tab": { "url": "https://example.com/pricing" } },
+      { "done": { "text": "Logged in and opened pricing", "success": true } }
+    ],
+    "browser-use 0.5+": [
+      { "go_to_url": { "url": "https://example.com/login", "new_tab": false } },
+      { "input_text": { "index": 2, "text": "me@example.com", "clear_existing": true } },
+      { "click_element_by_index": { "index": 1, "while_holding_ctrl": false } },
+      { "scroll": { "down": true, "num_pages": 1.0, "frame_element_index": null } },
+      { "switch_tab": { "tab_id": "a1b2" } },
+      { "wait_for_element": { "index": 4 } },
+      { "done": { "text": "done", "success": true, "files_to_display": [] } }
+    ]
+  },
+  "selectors": { "1": "#signin", "2": "input[name=\"email\"]", "3": "select#country", "4": "#plans" },
+  "exportSteps": [
+    { "action": "navigate", "url": "https://app.example.com/login", "note": "Open the login page" },
+    { "action": "fill", "selector": "#email", "value": "{{username}}", "note": "Type the email" },
+    { "action": "fill", "selector": "#password", "value": "{{password}}", "note": "Type the password" },
+    { "action": "click", "selector": "button[type=submit]", "note": "Sign in", "narration": "We sign in.", "pauseAfter": 800 },
+    { "action": "highlight", "selector": "#billing", "style": "outline", "color": "#ff0055", "duration": 1500, "note": "Billing" },
+    { "action": "scroll", "selector": "#plans", "note": "Scroll to the plans" },
+    { "action": "evaluate", "script": "document.title", "optional": true },
+    { "action": "press_key", "key": "Escape" },
+    { "action": "wait_for", "selector": ".toast", "ms": 3000 },
+    { "action": "screenshot" }
+  ],
+  "cookies": [
+    { "domain": ".example.com", "expirationDate": 1790000000.5, "hostOnly": false, "httpOnly": true, "name": "sid", "path": "/", "sameSite": "lax", "secure": true, "session": false, "storeId": "0", "value": "abc123", "id": 1 },
+    { "domain": "app.example.com", "hostOnly": true, "httpOnly": false, "name": "prefs", "path": "/", "sameSite": "unspecified", "secure": false, "session": true, "storeId": "0", "value": "dark", "id": 2 }
+  ],
+  "headers": { "X-Api-Key": "target-site-key", "Api-Key": "k", "Authorization": "Bearer t", "Accept-Language": "it-IT" },
+  "variables": { "base_url": "https://example.com", "username": "demo" }
+}
