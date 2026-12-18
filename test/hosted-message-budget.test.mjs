@@ -153,7 +153,11 @@ test('budget: the guidance item runTool appends to an error is inside the budget
       const r = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
       assert.equal(r.isError, true);
       assert.match(textOf(r), /How to fix:/, `${status}: guidance appended`);
-      assert.ok(sizes[0] <= DEFAULT_MESSAGE_BYTES, `${status}: message is ${sizes[0]} bytes`);
+      if (status === 402) assert.match(textOf(r), /top up at http:\/\/api\.test\/p+\/settings#billing/, 'the oversized upgrade_url is not used');
+      // sizes[0] is the initialize answer; the tool result is the last message.
+      const size = sizes[sizes.length - 1];
+      assert.ok(size > 850_000, `${status}: the API text fills the budget (message ${size} bytes)`);
+      assert.ok(size <= DEFAULT_MESSAGE_BYTES, `${status}: message is ${size} bytes`);
     } finally {
       await client.close();
       await server.close();

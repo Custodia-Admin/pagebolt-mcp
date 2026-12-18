@@ -60,9 +60,32 @@ for (const [label, firstGet] of [
     for (const ms of gets) assert.ok(ms < 1050, `a GET started at ${ms} ms, after the 1 s budget (${JSON.stringify(gets)})`);
     assert.equal(gets.length, 1, `GETs at ${JSON.stringify(gets)}`);
     assert.ok(took < 1500, `returned after ${took} ms`);
+    // A retry that cannot start inside the budget is not waited for either.
+    if (label !== '503 with Retry-After: 2') assert.ok(took < 700, `returned after ${took} ms (slept for a retry it could not make)`);
     HANDLE(r);
   });
 }
+
+test('record_video wait_s:2: the next job GET leaves itself 1 s of budget; none starts with less', async () => {
+  let posted = 0;
+  const gets = [];
+  let took;
+  await withServer({
+    handler: (c) => {
+      if (c.method === 'POST') { posted = Date.now(); return reply({ job_id: 'job_g', status: 'queued' }, { status: 202 }); }
+      gets.push(Date.now() - posted);
+      return reply({ id: 'job_g', type: 'video', status: 'processing' });
+    },
+  }, async (client) => {
+    const t0 = Date.now();
+    const r = await client.callTool({ name: 'record_video', arguments: { steps: STEPS, wait_s: 2 } });
+    took = Date.now() - t0;
+    assert.equal(r.structuredContent.job_id, 'job_g');
+  });
+  assert.equal(gets.length, 2, `GETs at ${JSON.stringify(gets)}`);
+  assert.ok(gets[1] >= 800 && gets[1] < 1500, `second GET at ${gets[1]} ms`);
+  assert.ok(took < 1800, `returned after ${took} ms`);
+});
 
 test('record_video wait_s:1: a slow job GET is cut when the budget runs out; the job handle comes back', async () => {
   const { r, took, gets } = await recordWith(neverAnswers, 1);
