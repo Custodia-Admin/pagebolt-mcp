@@ -28,6 +28,10 @@ import {
   acceptedBodyError, createHttpClient, REQUEST_TIMEOUT_MS,
 } from './http.mjs';
 import { saveLocalFile } from './delivery/local.mjs';
+import { sealMessage, idTooLong, MAX_REQUEST_ID_BYTES } from './delivery/hosted.mjs';
+
+// Hosts call this before transport.handleRequest (hosted mode's request-id limit).
+export { hostedAdmission, MAX_REQUEST_ID_BYTES } from './delivery/hosted.mjs';
 import { hostedProfile, hostedTimeoutMs, hostedHttpPolicy, checkHostedOptions, checkPolicyOverrides, makeUntrustedFraming } from './modes/hosted.mjs';
 
 // Single source of truth for the version: package.json (also read by server.json's
@@ -860,6 +864,7 @@ export function createPageboltServer(options = {}) {
   registerPrompts(promptRegistrar(srv, cfg));
   keepLegacyPromptErrors(srv);
   registerResources(resourceRegistrar(srv), cfg.deps);
+  if (cfg.hosted) sealTransport(srv, cfg.messageBudget);
   return srv;
 }
 
@@ -970,6 +975,8 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext, 
     progressSink: rc.progress,
     adaptTool: profile.adaptTool,
     adaptPrompt: profile.adaptPrompt,
+    // The outgoing message budget (policy.maxMessageBytes): sealTransport enforces it.
+    messageBudget: profile.budget,
     deps,
   };
 }
@@ -1063,6 +1070,57 @@ function keepLegacyPromptErrors(srv) {
  * on. Every string or number is a valid JSON-RPC id; look the handler up by the
  * id as sent, whatever its value, and abort it the same way the SDK does.
  */
+/**
+ * Hosted only: the outgoing message budget as a property of the transport.
+ * Every message the server writes leaves through transport.send (SDK
+ * shared/protocol.js), so the transport handed to connect() gets a sealed
+ * send: each message is measured as the transport writes it (UTF-8 bytes of
+ * JSON.stringify) and either sent within `budget`, replaced by a smaller one
+ * (guidance dropped, then a fixed bounded error; the id unchanged), dropped
+ * (a notification), or not sent at all, in which case the transport is closed
+ * and the failure reported through onerror. The same override wraps the
+ * transport's onmessage as a backstop of the request-id admission limit: a
+ * message whose id is longer than MAX_REQUEST_ID_BYTES is never dispatched
+ * (no tool runs, no PageBolt request), and the transport is closed. Hosts
+ * call hostedAdmission() before handleRequest to answer HTTP 400 instead.
+ */
+function sealTransport(srv, budget) {
+  const protocol = srv.server;
+  const connect = protocol.connect.bind(protocol);
+  protocol.connect = async (transport) => {
+    const refuse = async (err) => {
+      try { if (typeof transport.onerror === 'function') transport.onerror(err); } catch { /* reporting only */ }
+      try { await transport.close(); } catch { /* already closed */ }
+    };
+    const send = transport.send.bind(transport);
+    transport.send = async (message, options) => {
+      const sealed = sealMessage(message, budget);
+      if (sealed.message) return send(sealed.message, options);
+      if (sealed.drop) return undefined;
+      await refuse(new Error(`hosted: an outgoing message did not fit in ${budget} bytes and could not be reduced; nothing was sent and the transport was closed`));
+      return undefined;
+    };
+    // Protocol.connect assigns transport.onmessage and then calls start():
+    // wrap the handler there, by assignment (some transports forward
+    // onmessage through an accessor to an inner transport).
+    const start = transport.start.bind(transport);
+    transport.start = async () => {
+      const dispatch = transport.onmessage;
+      if (typeof dispatch === 'function') {
+        transport.onmessage = (message, extra) => {
+          if (idTooLong(message)) {
+            refuse(new Error(`hosted: a message with a request id longer than ${MAX_REQUEST_ID_BYTES} bytes was not dispatched; the transport was closed`));
+            return undefined;
+          }
+          return dispatch(message, extra);
+        };
+      }
+      return start();
+    };
+    return connect(transport);
+  };
+}
+
 function cancelAnyRequestId(srv) {
   const protocol = srv.server;
   if (!protocol || typeof protocol._oncancel !== 'function') return;

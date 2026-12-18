@@ -476,6 +476,66 @@ const hostedDescriptions = ({ inlineMax }) => ({
  * and this server's dependencies (passed in, so this module imports nothing
  * from server.mjs).
  */
+/** A job status after which nothing changes. */
+const isTerminalStatus = (s) => s === 'completed' || s === 'failed';
+
+/**
+ * record_video's bounded wait for a job, as a pure function of its inputs
+ * (no timers or clock of its own). One rule, in milliseconds measured start
+ * to start on the `now` clock:
+ *   - a GET may start only at lastStart + max(pollAfterS, 1) * 1000 or later
+ *     (the first one at once);
+ *   - a later GET also needs at least 1,000 ms of the budget (maxS * 1000
+ *     from the first GET's start) left at that moment; otherwise the wait
+ *     ends and the caller returns the job handle;
+ *   - at most `maxPolls` GETs; a terminal status ends the wait.
+ * So wait_s <= 5 is exactly one GET, and a long poll that held 5 s or more
+ * re-polls at once.
+ *
+ * @param {object} o
+ * @param {number} o.maxS                         wait budget, seconds
+ * @param {({ waitS, remainingMs }) => Promise<object>} o.getJob  one GET
+ *        (waitS: the long-poll seconds to ask for; remainingMs: budget left)
+ * @param {(ms: number) => Promise<void>} o.sleep
+ * @param {() => number} [o.now]                  monotonic ms (performance.now())
+ * @param {number} [o.pollAfterS]                 HOSTED_POLL_AFTER_S
+ * @param {number} [o.maxPolls]                   4
+ * @param {(job, elapsedMs) => void} [o.onPoll]
+ * @returns {Promise<object|null>} the last job read, or null (no GET answered)
+ */
+export async function waitForJob({ maxS, getJob, sleep, now = () => performance.now(), pollAfterS = HOSTED_POLL_AFTER_S, maxPolls = 4, onPoll }) {
+  const started = now();
+  const budgetEnd = started + maxS * 1000;
+  const spacingMs = Math.max(pollAfterS, 1) * 1000;
+  let job = null;
+  let lastStart = null;
+  for (let polls = 0; polls < maxPolls; polls++) {
+    let start = started; // the first GET starts at once, with the whole budget
+    if (lastStart !== null) {
+      const earliest = lastStart + spacingMs;
+      if (budgetEnd - Math.max(earliest, now()) < 1000) return job;
+      const wait = earliest - now();
+      if (wait > 0) await sleep(wait);
+      start = now();
+      if (budgetEnd - start < 1000) return job;
+    }
+    const remainingMs = budgetEnd - start;
+    lastStart = start;
+    const waitS = Math.max(0, Math.min(HOSTED_MAX_WAIT_S, Math.floor(remainingMs / 1000)));
+    try {
+      job = await getJob({ waitS, remainingMs });
+    } catch (err) {
+      // The budget ran out inside the GET or before its retry: answer with
+      // what this call already has (the caller falls back to the handle).
+      if (err && err.waitBudget) return job;
+      throw err;
+    }
+    if (onPoll) onPoll(job, now() - started);
+    if (job && isTerminalStatus(job.status)) return job;
+  }
+  return job;
+}
+
 export function hostedProfile(h) {
   const { callApi, reportProgress, noteFacts, sleep, callContext, acceptedBodyError, wrapUntrusted, requestContext } = h;
   const { obj, S, N, ANY, arr, UNTRUSTED_NOTICE, TOOL_META, imageMimeType, videoMimeType } = h;
@@ -625,45 +685,20 @@ export function hostedProfile(h) {
   }
 
   /**
-   * Wait for a job for at most `maxS` seconds in total, with as few polls as
-   * possible: each GET asks the API to wait for the rest of the budget. If an
-   * API answers early without the job settling (an API without long poll), the
-   * next poll comes no sooner than 5 s later. At most 4 polls.
+   * record_video's bounded wait (waitForJob above) with this call's clock,
+   * cancellation and progress. Each GET carries the end of the wait budget
+   * as an epoch deadline (http.mjs options.deadline), converted from the
+   * monotonic clock only here.
    */
-  async function waitForJob(jobId, maxS) {
+  function waitForJobHere(jobId, maxS) {
     const ctx = callContext.getStore();
     const cancel = ctx && ctx.signal;
-    const started = Date.now();
-    const deadline = started + maxS * 1000;
-    let job = null;
-    for (let polls = 0; polls < 4; polls++) {
-      // Never start a poll once the budget is (nearly) spent: each poll may
-      // itself wait up to the rest of the budget, never past it.
-      if (polls > 0 && deadline - Date.now() < 1000) return job;
-      const remainingS = Math.floor((deadline - Date.now()) / 1000);
-      const waitS = Math.max(0, Math.min(HOSTED_MAX_WAIT_S, remainingS));
-      const asked = Date.now();
-      try {
-        job = await getJobOnce(jobId, waitS, deadline);
-      } catch (err) {
-        // The budget ran out inside the GET or before its retry: answer with
-        // what this call already has (the caller falls back to the handle).
-        if (err && err.waitBudget) return job;
-        throw err;
-      }
-      reportProgress(`Job ${jobId}: ${job.status || 'unknown'} (${Math.round((Date.now() - started) / 1000)}s elapsed, waiting up to ${maxS}s)`);
-      if (isTerminal(job.status) || waitS === 0) return job;
-      const left = deadline - Date.now();
-      if (left < 1000) return job;
-      const answeredEarly = Date.now() - asked < (waitS - 1) * 1000;
-      if (answeredEarly) {
-        // An API without long poll: pause, but leave >= 1 s of budget for the next poll.
-        const pause = Math.min(5000, left - 1000);
-        if (pause <= 0) return job;
-        await sleep(pause, cancel);
-      }
-    }
-    return job;
+    return waitForJob({
+      maxS,
+      sleep: (ms) => sleep(ms, cancel),
+      getJob: ({ waitS, remainingMs }) => getJobOnce(jobId, waitS, Date.now() + remainingMs),
+      onPoll: (job, elapsedMs) => reportProgress(`Job ${jobId}: ${job.status || 'unknown'} (${Math.round(elapsedMs / 1000)}s elapsed, waiting up to ${maxS}s)`),
+    });
   }
 
   /** Error result that never claims a resubmission. */
@@ -774,7 +809,7 @@ export function hostedProfile(h) {
       jobId = String(jobId);
       reportProgress(`Video job ${jobId} queued (${enqueue.status || 'queued'})`);
       const handle = { id: jobId, status: enqueue.status || 'queued' };
-      const job = (maxWait > 0 ? await waitForJob(jobId, maxWait) : null) || handle;
+      const job = (maxWait > 0 ? await waitForJobHere(jobId, maxWait) : null) || handle;
       const facts = jobFacts({ ...job, id: job.id || jobId });
       noteFacts({ job: { job_id: jobId, status: facts.status, poll_after_s: isTerminal(job.status) ? 0 : HOSTED_POLL_AFTER_S, error: job.error, output: facts.output } });
       if (job.status === 'failed') {
@@ -1017,14 +1052,6 @@ export function hostedProfile(h) {
       if (!result || !Array.isArray(result.content)) return result;
       const ctx = callContext.getStore();
       const meta = toolMeta[name];
-      // runTool appends guidance with the API's billing URL to an error: keep
-      // that inside the reserved bytes (it falls back to <baseUrl>/settings#billing).
-      const api = result.isError && ctx && ctx.lastApiError && ctx.lastApiError.api;
-      if (api && typeof api === 'object') {
-        for (const k of ['upgrade_url', 'checkout_url']) {
-          if (typeof api[k] === 'string' && api[k].length > 2048) delete api[k];
-        }
-      }
       let structured;
       if (!result.isError && ctx && meta && meta.output && meta.rawStructured) {
         const last = (prefix) => {
@@ -1117,5 +1144,5 @@ export function hostedProfile(h) {
     };
   }
 
-  return { adaptTool, adaptPrompt, toolMeta, instructions: hostedInstructions(limits) };
+  return { adaptTool, adaptPrompt, toolMeta, instructions: hostedInstructions(limits), budget };
 }

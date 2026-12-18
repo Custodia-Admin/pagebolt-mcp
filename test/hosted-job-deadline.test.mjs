@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withServer, reply, textOf } from './helpers/hosted.mjs';
+import { waitForJob } from '../src/modes/hosted.mjs';
 
 const STEPS = [{ action: 'navigate', url: 'https://example.com' }];
 
@@ -66,28 +67,101 @@ for (const [label, firstGet] of [
   });
 }
 
-test('record_video wait_s:2: no job GET is planned with less than 1 s of budget; the call returns at ~1 s, not at the deadline', async () => {
-  let posted = 0;
-  const gets = [];
-  let took;
-  await withServer({
-    handler: (c) => {
-      if (c.method === 'POST') { posted = Date.now(); return reply({ job_id: 'job_g', status: 'queued' }, { status: 202 }); }
-      gets.push(Date.now() - posted);
-      return reply({ id: 'job_g', type: 'video', status: 'processing' });
+// ─── Poll spacing (review round 3): waitForJob as a pure function ─────
+// A scripted clock: `now` reads a variable, `sleep(ms)` advances it, and each
+// GET takes `getMs[i]` (default 0) of scripted time. No real timers and no
+// tolerance windows: the start times are exact.
+async function scripted({ maxS, getMs = [], statuses = [], offsetMs = 0, pollAfterS = 5 }) {
+  let t = 0;
+  let firstRead = true;
+  const starts = [];
+  const asked = [];
+  const sleeps = [];
+  const now = () => {
+    // offsetMs: the clock moves this much between the first reading and the next
+    // (the reviewer's "one-millisecond difference").
+    if (firstRead) { firstRead = false; return t; }
+    return t + offsetMs;
+  };
+  const job = await waitForJob({
+    maxS,
+    pollAfterS,
+    now,
+    sleep: async (ms) => { sleeps.push(ms); t += ms; },
+    getJob: async ({ waitS, remainingMs }) => {
+      const i = starts.length;
+      starts.push(now());
+      asked.push({ waitS, remainingMs });
+      t += getMs[i] || 0;
+      return { id: 'job_s', status: statuses[i] || 'processing' };
     },
-  }, async (client) => {
-    const t0 = Date.now();
-    const r = await client.callTool({ name: 'record_video', arguments: { steps: STEPS, wait_s: 2 } });
-    took = Date.now() - t0;
-    assert.equal(r.structuredContent.job_id, 'job_g');
   });
-  // The pause ends with ~1 s of budget left, so whether that second GET
-  // starts is a matter of timer jitter; if it does, it is at ~1 s, never later.
-  assert.ok(gets.length === 1 || gets.length === 2, `GETs at ${JSON.stringify(gets)}`);
-  if (gets.length === 2) assert.ok(gets[1] >= 800 && gets[1] < 1500, `second GET at ${gets[1]} ms`);
-  // Without the 1 s rule the call sleeps to the deadline (~2 s) before giving up.
-  assert.ok(took < 1800, `returned after ${took} ms`);
+  return { job, starts, asked, sleeps };
+}
+
+for (const offsetMs of [0, 1]) {
+  test(`waitForJob wait_s:2, clock offset ${offsetMs} ms: exactly one GET, no pause (round-3 repro C)`, async () => {
+    const r = await scripted({ maxS: 2, offsetMs });
+    assert.equal(r.starts.length, 1, `GETs at ${JSON.stringify(r.starts)}`);
+    assert.deepEqual(r.sleeps, []);
+    assert.equal(r.asked[0].waitS, 2);
+    assert.equal(r.job.status, 'processing');
+  });
+}
+
+for (const maxS of [1, 3, 5]) {
+  test(`waitForJob wait_s:${maxS}: exactly one GET (the next one could start only at 5,000 ms)`, async () => {
+    for (const getMs of [[0], [maxS * 1000 - 1], [maxS * 1000]]) {
+      const r = await scripted({ maxS, getMs });
+      assert.equal(r.starts.length, 1, `GET took ${getMs[0]} ms: GETs at ${JSON.stringify(r.starts)}`);
+      assert.deepEqual(r.sleeps, []);
+    }
+  });
+}
+
+test('waitForJob wait_s:30, a job that stays running and answers at once: GETs start at 0 / 5,000 / 10,000 / 15,000 ms (cap of 4)', async () => {
+  const r = await scripted({ maxS: 30 });
+  assert.deepEqual(r.starts, [0, 5000, 10000, 15000]);
+  assert.deepEqual(r.asked.map((a) => a.waitS), [30, 25, 20, 15]);
+  assert.deepEqual(r.sleeps, [5000, 5000, 5000]);
+});
+
+test('waitForJob wait_s:30: a long poll that held 5 s or more re-polls at once; one that held less waits out the rest of 5 s', async () => {
+  const held = await scripted({ maxS: 30, getMs: [7000, 5000, 6000] });
+  assert.deepEqual(held.starts, [0, 7000, 12000, 18000]);
+  assert.deepEqual(held.sleeps, []);
+  const short = await scripted({ maxS: 30, getMs: [1200, 4999] });
+  assert.deepEqual(short.starts, [0, 5000, 10000, 15000]);
+  assert.deepEqual(short.sleeps, [3800, 1, 5000]);
+});
+
+test('waitForJob: a GET needs 1,000 ms of budget left at its start, else the handle comes back with no further GET', async () => {
+  // wait_s:7: the second GET would start at 5,000 ms with 2,000 ms left: it starts.
+  assert.deepEqual((await scripted({ maxS: 7 })).starts, [0, 5000]);
+  // wait_s:6: 1,000 ms left at 5,000 ms: it starts (exactly 1,000).
+  assert.deepEqual((await scripted({ maxS: 6 })).starts, [0, 5000]);
+  // The first GET held 5,001 ms of a 6 s budget: 999 ms left, no second GET.
+  const r = await scripted({ maxS: 6, getMs: [5001] });
+  assert.deepEqual(r.starts, [0]);
+  assert.deepEqual(r.sleeps, []);
+});
+
+test('waitForJob: a terminal status ends the wait at once; the 1 s floor of the spacing holds for poll_after_s 0', async () => {
+  const done = await scripted({ maxS: 30, statuses: ['processing', 'completed'] });
+  assert.deepEqual(done.starts, [0, 5000]);
+  assert.equal(done.job.status, 'completed');
+  const floor = await scripted({ maxS: 30, pollAfterS: 0 });
+  assert.deepEqual(floor.starts, [0, 1000, 2000, 3000]);
+});
+
+test('waitForJob: an error marked waitBudget returns what the call already has; any other error is thrown', async () => {
+  let n = 0;
+  const job = await waitForJob({
+    maxS: 30, now: () => n * 5000, sleep: async () => {},
+    getJob: async () => { n += 1; if (n === 2) throw Object.assign(new Error('budget'), { waitBudget: true }); return { status: 'processing' }; },
+  });
+  assert.deepEqual(job, { status: 'processing' });
+  await assert.rejects(waitForJob({ maxS: 30, now: () => 0, sleep: async () => {}, getJob: async () => { throw new Error('boom'); } }), /boom/);
 });
 
 test('record_video wait_s:1: a slow job GET is cut when the budget runs out; the job handle comes back', async () => {

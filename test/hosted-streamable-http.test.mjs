@@ -16,12 +16,17 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createPageboltServer } from '../src/server.mjs';
+// Namespace import: this file also runs (red) against a tree without hostedAdmission.
+import * as delivery from '../src/delivery/hosted.mjs';
 // Spec values (not imported, so this file also runs against a tree without the budget):
 // the default outgoing budget and the Python MCP SDK's default SSE event limit.
 const DEFAULT_MESSAGE_BYTES = 900_000;
 const SSE_EVENT_LIMIT_BYTES = 1_048_576;
 import { stubApi } from './helpers/hosted.mjs';
 import { caseAnswer } from './helpers/big-results.mjs';
+
+// Review round 3 budgets: the policy floor, the default, the ceiling (1 MiB minus SSE framing).
+const BUDGETS = [65_536, 900_000, 1_047_552];
 
 const KEY = `pf_live_${'b'.repeat(64)}`;
 const SIDECAR = process.env.PAGEBOLT_SIDECAR_DIR || '';
@@ -46,7 +51,9 @@ function listen(server) {
 
 /** Loopback PageBolt API stand-in: the case named in the request's URL, else the small stub. */
 async function startUpstream() {
+  const seen = [];
   const server = http.createServer((req, res) => {
+    seen.push(`${req.method} ${req.url.split('?')[0]}`);
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', async () => {
@@ -69,45 +76,84 @@ async function startUpstream() {
     });
   });
   const port = await listen(server);
-  return { url: `http://127.0.0.1:${port}`, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }) };
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }),
+    // Requests other than the sidecar's key check (GET /api/v1/usage).
+    toolRequests: () => seen.filter((r) => !r.startsWith('GET /api/v1/usage')),
+  };
 }
 
 /** Stand-in host: the sidecar's transport settings, one factory server + transport per POST. */
-async function startStandIn(upstreamUrl) {
+async function startStandIn(upstreamUrl, { maxMessageBytes, admission = true } = {}) {
   const server = http.createServer(async (req, res) => {
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }).end(); return; }
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const message = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    // The host's admission step (the sidecar follow-up): before handleRequest.
+    if (admission) {
+      const verdict = typeof delivery.hostedAdmission === 'function' ? delivery.hostedAdmission(message) : { ok: true };
+      if (!verdict.ok) {
+        res.writeHead(verdict.status, { 'content-type': 'application/json' }).end(JSON.stringify(verdict.body));
+        return;
+      }
+    }
     const ac = new AbortController();
-    const mcp = createPageboltServer({ apiKey: KEY, baseUrl: upstreamUrl, mode: 'hosted', requestContext: { signal: ac.signal, clientIp: '127.0.0.1' } });
+    const mcp = createPageboltServer({
+      apiKey: KEY, baseUrl: upstreamUrl, mode: 'hosted', requestContext: { signal: ac.signal, clientIp: '127.0.0.1' },
+      ...(maxMessageBytes ? { policy: { maxMessageBytes } } : {}),
+    });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: false });
     res.once('close', () => { ac.abort(); transport.close().catch(() => {}); mcp.close().catch(() => {}); });
     await mcp.connect(transport);
     await transport.handleRequest(req, res, message);
   });
   const port = await listen(server);
-  return { url: `http://127.0.0.1:${port}/mcp`, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }), kind: 'stand-in (sidecar transport settings)' };
+  return { url: `http://127.0.0.1:${port}/mcp`, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }), kind: `stand-in (sidecar transport settings${admission ? ', hostedAdmission' : ', no admission'})` };
 }
 
 /** The real sidecar (createApp from PAGEBOLT_SIDECAR_DIR) with this branch's factory. */
-async function startSidecar(upstreamUrl) {
+async function startSidecar(upstreamUrl, { maxMessageBytes } = {}) {
   const { createApp } = await import(`${SIDECAR}/src/server.mjs`);
   const { loadConfig } = await import(`${SIDECAR}/src/config.mjs`);
   const cfg = loadConfig({}, { upstreamBaseUrl: upstreamUrl, trustProxyHops: 0, host: '127.0.0.1', port: 8080 });
-  const app = createApp({ cfg, factory: createPageboltServer, logger: { info() {}, warn() {}, error() {}, debug() {} } });
+  // The sidecar passes only maxResponseBytes; a budget under test is added to its policy.
+  const factory = maxMessageBytes
+    ? (opts) => createPageboltServer({ ...opts, policy: { ...(opts.policy || {}), maxMessageBytes } })
+    : createPageboltServer;
+  const app = createApp({ cfg, factory, logger: { info() {}, warn() {}, error() {}, debug() {} } });
   const addr = await app.listen(0, '127.0.0.1');
   return { url: `http://127.0.0.1:${addr.port}/mcp`, close: () => app.close(), kind: `sidecar ${SIDECAR}` };
 }
 
 const HOSTS = [['stand-in', startStandIn], ...(SIDECAR ? [['sidecar', startSidecar]] : [])];
 
+/** Run the Python MCP SDK client (default settings) against `url` with `calls`; resolves its JSON output. */
+function runPython(url, calls) {
+  const script = fileURLToPath(new URL('./helpers/py_mcp_client.py', import.meta.url));
+  return new Promise((resolve, reject) => {
+    const child = spawn(PYTHON, [script], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (c) => { stdout += c; });
+    child.stderr.on('data', (c) => { stderr += c; });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 120_000);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) reject(new Error(`python exited ${code}: ${stderr.slice(-2000)}`));
+      else resolve(JSON.parse(stdout));
+    });
+    child.stdin.end(JSON.stringify({ url, key: KEY, calls }));
+  });
+}
+
 /** One tools/call POST read raw: every SSE event's size as the Python SDK counts it (its lines' UTF-8 bytes). */
-async function rawCall(url, name, args) {
+async function rawCall(url, name, args, id = 7) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25', authorization: `Bearer ${KEY}` },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
   });
   const text = await res.text();
   const events = text.split(/\r?\n\r?\n/).filter((e) => e.trim()).map((e) => {
@@ -212,6 +258,121 @@ for (const [hostName, start] of HOSTS) {
       assert.equal(by.inspect525.result.isError, false);
       assert.match(by.inspect525.result.withheld, /images\[0\]\.src/);
       assert.deepEqual(by.screenshot393.result.content.filter((c) => c.type === 'image').map((c) => c.bytes), [393_595]);
+    } finally {
+      await host.close();
+      await upstream.close();
+    }
+  });
+}
+
+// ─── Review round 3, repro A: a 402 whose guidance carries a multibyte billing URL ───
+// The error text fills the budget and the guidance item (6,000+ bytes of URL in
+// 2,000 characters) pushed the message over it: at 1,047,552 the Python client
+// failed with "Server-sent event exceeded the 1048576 byte limit".
+const BILLING_CALL = ['take_screenshot', { url: u('billing402') }];
+
+for (const [hostName, start] of HOSTS) {
+  test(`repro A (${hostName}): HTTP 402 with a multibyte billing URL stays within every budget (65,536 / 900,000 / 1,047,552), error text first`, async () => {
+    for (const budget of BUDGETS) {
+      const upstream = await startUpstream();
+      const host = await start(upstream.url, { maxMessageBytes: budget });
+      try {
+        const r = await rawCall(host.url, ...BILLING_CALL);
+        assert.equal(r.status, 200);
+        const answer = r.events.find((e) => e.data.includes('"result"'));
+        assert.ok(answer, `@${budget}: no result event`);
+        for (const e of r.events) {
+          assert.ok(e.dataBytes <= budget, `@${budget}: JSON-RPC message of ${e.dataBytes} bytes`);
+          assert.ok(e.lineBytes <= SSE_EVENT_LIMIT_BYTES, `@${budget}: SSE event of ${e.lineBytes} bytes`);
+        }
+        const msg = JSON.parse(answer.data);
+        assert.equal(msg.id, 7);
+        assert.equal(msg.result.isError, true);
+        assert.match(msg.result.content[0].text, /^Screenshot error: PageBolt API error \(402\): /);
+        assert.equal(upstream.toolRequests().filter((x) => x.startsWith('POST')).length, 1, 'one POST');
+        console.log(`# repro A ${host.kind} @${budget}: message ${answer.dataBytes} bytes, guidance ${/How to fix:/.test(answer.data) ? 'kept' : 'dropped'}`);
+      } finally {
+        await host.close();
+        await upstream.close();
+      }
+    }
+  });
+
+  test(`repro A (${hostName}): the TypeScript SDK client at 1,047,552 gets the 402 error result and a ping answers`, async () => {
+    const upstream = await startUpstream();
+    const host = await start(upstream.url, { maxMessageBytes: 1_047_552 });
+    const client = new Client({ name: 'ts-real', version: '0' });
+    const transport = new StreamableHTTPClientTransport(new URL(host.url), { requestInit: { headers: { authorization: `Bearer ${KEY}` } } });
+    try {
+      await client.connect(transport);
+      const r = await client.callTool({ name: BILLING_CALL[0], arguments: BILLING_CALL[1] });
+      assert.equal(r.isError, true);
+      assert.match(r.content[0].text, /^Screenshot error: PageBolt API error \(402\): /);
+      await client.ping();
+    } finally {
+      await client.close().catch(() => {});
+      await host.close();
+      await upstream.close();
+    }
+  });
+
+  test(`repro A (${hostName}): the Python MCP SDK client (default 1 MiB SSE limit) at 1,047,552 gets the 402 error result and a ping answers`, { skip: PYTHON ? false : 'set PAGEBOLT_MCP_PYTHON to a python with the mcp package' }, async () => {
+    const upstream = await startUpstream();
+    const host = await start(upstream.url, { maxMessageBytes: 1_047_552 });
+    try {
+      const out = await runPython(host.url, [BILLING_CALL]);
+      const e = out.calls[0];
+      console.log(`# repro A python client (${host.kind}) @1,047,552: ${e.error ? `FAILED(${e.error})` : (e.result.isError ? 'error-result' : 'ok')} ping=${e.ping === true ? 'ok' : e.ping}`);
+      assert.equal(e.error, undefined, e.error);
+      assert.equal(e.ping, true, String(e.ping));
+      assert.equal(e.result.isError, true);
+      assert.match(e.result.content[0].text, /^Screenshot error: PageBolt API error \(402\): /);
+    } finally {
+      await host.close();
+      await upstream.close();
+    }
+  });
+}
+
+// ─── Review round 3, repro B: a 900,000-byte request id ───
+// With the host's admission (hostedAdmission before handleRequest): HTTP 400,
+// -32600, id null, zero upstream requests. With admission skipped (the
+// sidecar as committed, or a host without it): the onmessage backstop never
+// dispatches the call, nothing is sent, zero upstream requests.
+const HUGE_ID = 'i'.repeat(900_000);
+const B_HOSTS = [
+  ['stand-in with hostedAdmission', (up) => startStandIn(up), 'refused'],
+  ['stand-in without admission', (up) => startStandIn(up, { admission: false }), 'backstop'],
+  ...(SIDECAR ? [['sidecar (no admission call)', (up) => startSidecar(up), 'backstop']] : []),
+];
+for (const [label, start, expect] of B_HOSTS) {
+  test(`repro B (${label}): a 900,000-byte request id: ${expect === 'refused' ? 'HTTP 400, -32600, id null' : 'nothing sent'}, zero upstream requests; the next call works`, async () => {
+    const upstream = await startUpstream();
+    const host = await start(upstream.url);
+    try {
+      const res = await fetch(host.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25', authorization: `Bearer ${KEY}` },
+        // A billable tool (POST /api/v1/screenshot): the request that must never leave.
+        body: JSON.stringify({ jsonrpc: '2.0', id: HUGE_ID, method: 'tools/call', params: { name: 'take_screenshot', arguments: { url: 'https://example.com' } } }),
+      });
+      const text = await res.text();
+      console.log(`# repro B ${host.kind}: HTTP ${res.status}, ${Buffer.byteLength(text)} bytes back, tool upstream requests ${upstream.toolRequests().length}`);
+      if (expect === 'refused') {
+        assert.equal(res.status, 400);
+        const body = JSON.parse(text);
+        assert.equal(body.id, null);
+        assert.equal(body.error.code, -32600);
+        assert.match(body.error.message, /longer than 256 bytes/);
+      } else {
+        assert.ok(!text.includes(HUGE_ID.slice(0, 1000)), 'the id is never echoed');
+        assert.ok(Buffer.byteLength(text) < 4096, `${Buffer.byteLength(text)} bytes came back`);
+        assert.ok(!/"result"/.test(text), 'no result was sent');
+      }
+      assert.deepEqual(upstream.toolRequests(), [], 'zero upstream requests');
+      const after = await rawCall(host.url, 'check_usage', {});
+      assert.equal(after.status, 200);
+      assert.ok(after.events.some((e) => e.data.includes('"result"')), 'the next call is answered');
     } finally {
       await host.close();
       await upstream.close();

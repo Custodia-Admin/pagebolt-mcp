@@ -32,6 +32,9 @@ If your 1.17.1 install resolved SDK 1.32 or later (`^1.26.0` allows it; a fresh 
 - **Fix-it guidance on API errors**: HTTP 401/402/403/429/5xx error results get one extra `How to fix: ...` text item (key setup, upgrade/top-up link, Retry-After). The original error text is unchanged and stays first; the item is never added when it would bring the answer within 64 KiB of the SDK client's 10 MiB read limit.
 - **`pagebolt-mcp/server`**: a side-effect-free factory, `createPageboltServer({ apiKey, baseUrl, mode, userAgent, fetch, requestContext })`, returning an unconnected `McpServer`. Importing it reads no environment variable and starts nothing; the API key lives in the server instance, so one process can serve several keys. The `pagebolt-mcp` CLI is now a thin wrapper around it (same behaviour).
 - **`mode: 'hosted'`** (for PageBolt's hosted MCP endpoint; the CLI never uses it): no filesystem access (no `saveTo`), hosted links instead of files, `record_video` returns a job handle after a bounded wait (≤ 30 s) with an `Idempotency-Key`, `get_job` long-polls (`wait_s` ≤ 30) and returns fresh signed links, no session tools, strict input schemas, redirects never followed, the ElevenLabs key only from the connection's `X-ElevenLabs-Key` header.
+  - Hosted message budget enforced on the transport: every message is measured as sent (UTF-8 bytes of its JSON) and stays within `policy.maxMessageBytes`, dropping the guidance item first, then answering a fixed bounded error; never more, never a changed id.
+  - Hosted request ids are limited to 256 bytes (`hostedAdmission` for hosts: HTTP 400, `-32600`, id null; the server never dispatches a longer id).
+  - `record_video` job polls start at least 5 s apart (start to start) and only with 1 s of the wait left; `wait_s` up to 5 is one poll.
 
 ### Changed
 

@@ -47,7 +47,19 @@ export const CASES = {
   inspect3mb: { tool: 'inspect_page', args: { url: 'https://example.com' } },
   error3mb: { tool: 'take_screenshot', args: { url: 'https://example.com' } },
   observeShotAndText: { tool: 'observe_page', args: { url: 'https://example.com', includeScreenshot: true } },
+  billing402: { tool: 'take_screenshot', args: { url: 'https://example.com' } },
 };
+
+/**
+ * Review round 3, item A: an HTTP 402 whose error text is long and whose
+ * billing URL is multibyte (2,000 characters but 6,000+ UTF-8 bytes, so a
+ * check on string .length lets it through). The guidance item that carries
+ * the URL is what pushed the message over the budget.
+ */
+export const BILLING_URL_MULTIBYTE = `https://pagebolt.dev/upgrade?plan=${'€'.repeat(2000)}`;
+export function billing402Body() {
+  return { error: `Out of requests: ${'ü'.repeat(1_200_000)}`, upgrade_url: BILLING_URL_MULTIBYTE };
+}
 
 /**
  * { status, body } the synthetic API answers for `path` in case `name`
@@ -63,6 +75,7 @@ export function caseAnswer(name, path, opts = {}) {
     case 'inspect525': if (path.startsWith('/api/v1/inspect')) return { status: 200, body: inspectBody(524_950) }; break;
     case 'inspect3mb': if (path.startsWith('/api/v1/inspect')) return { status: 200, body: inspectLinks(3_000_000) }; break;
     case 'error3mb': if (path.startsWith('/api/v1/screenshot')) return { status: 500, body: { error: `Render failed: ${'x'.repeat(3_000_000)}` } }; break;
+    case 'billing402': if (path.startsWith('/api/v1/screenshot')) return { status: 402, body: billing402Body() }; break;
     case 'observeShotAndText': if (path.startsWith('/api/v1/observe')) return { status: 200, body: observeBody() }; break;
     default: break;
   }

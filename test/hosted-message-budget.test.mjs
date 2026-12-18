@@ -20,7 +20,7 @@ const DEFAULT_MESSAGE_BYTES = 900_000;
 /** Image/PDF bytes a budget carries inline: base64 (4/3) after 4 KiB guidance + 2 KiB envelope reserve. */
 const inlineCapacityBytes = (budget) => Math.floor(((budget - 4096 - 2048) * 3) / 4);
 import { stubApi, reply, textOf, HOSTED_CALLS } from './helpers/hosted.mjs';
-import { CASES, caseApi, inspectBody } from './helpers/big-results.mjs';
+import { CASES, caseApi, inspectBody, BILLING_URL_MULTIBYTE } from './helpers/big-results.mjs';
 
 /**
  * A hosted server whose transport records the serialized size of every
@@ -139,9 +139,13 @@ test('budget: a 3 MB API error body becomes a bounded error whose framed API tex
   });
 });
 
-test('budget: the guidance item runTool appends to an error is inside the budget (long base URL; oversized billing URL dropped)', async () => {
+test('budget: guidance that fits stays (long base URL); guidance that does not fit is dropped by the seal, never the error text', async () => {
   const bigBody = (extra) => ({ error: `Quota: ${'q'.repeat(2_000_000)}`, ...extra });
-  for (const [status, extra] of [[429, {}], [402, { upgrade_url: `https://pagebolt.dev/upgrade?${'u'.repeat(100_000)}` }]]) {
+  for (const [label, status, extra, kept] of [
+    ['429, 3,000-char base URL', 429, {}, true],
+    ['402, 100,000-char billing URL', 402, { upgrade_url: `https://pagebolt.dev/upgrade?${'u'.repeat(100_000)}` }, false],
+    ['402, multibyte billing URL (2,000 chars, 6,000+ bytes)', 402, { upgrade_url: BILLING_URL_MULTIBYTE }, false],
+  ]) {
     const server = createPageboltServer({ apiKey: 'k', mode: 'hosted', baseUrl: `http://api.test/${'p'.repeat(3000)}`, fetch: async () => reply(bigBody(extra), { status }) });
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const sizes = [];
@@ -152,12 +156,12 @@ test('budget: the guidance item runTool appends to an error is inside the budget
     try {
       const r = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
       assert.equal(r.isError, true);
-      assert.match(textOf(r), /How to fix:/, `${status}: guidance appended`);
-      if (status === 402) assert.match(textOf(r), /top up at http:\/\/api\.test\/p+\/settings#billing/, 'the oversized upgrade_url is not used');
+      assert.match(r.content[0].text, new RegExp(`^Screenshot error: PageBolt API error \\(${status}\\): `), `${label}: the error text comes first, unchanged`);
+      assert.equal(/How to fix:/.test(textOf(r)), kept, `${label}: guidance ${kept ? 'kept' : 'dropped'}`);
       // sizes[0] is the initialize answer; the tool result is the last message.
       const size = sizes[sizes.length - 1];
-      assert.ok(size > 850_000, `${status}: the API text fills the budget (message ${size} bytes)`);
-      assert.ok(size <= DEFAULT_MESSAGE_BYTES, `${status}: message is ${size} bytes`);
+      assert.ok(size > 850_000, `${label}: the API text fills the budget (message ${size} bytes)`);
+      assert.ok(size <= DEFAULT_MESSAGE_BYTES, `${label}: message is ${size} bytes`);
     } finally {
       await client.close();
       await server.close();
@@ -177,12 +181,15 @@ test('budget: observe_page keeps its text view (a floor) and withholds a screens
   });
 });
 
-test('budget: an enormous request id is counted (the message still fits, or the result is withheld whole)', async () => {
+test('budget: a request id longer than 256 bytes is never dispatched: no PageBolt request, nothing sent, the transport closes', async () => {
   await measured({ handler: caseApi('inspect525') }, async (client, sizes, calls, raw) => {
-    const id = 'i'.repeat(400_000);
-    const res = await raw({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'inspect_page', arguments: { url: 'https://example.com' } } });
-    assert.ok(res.result, JSON.stringify(res).slice(0, 200));
-    assert.ok(lastSize(sizes) <= DEFAULT_MESSAGE_BYTES, `message is ${lastSize(sizes)} bytes`);
+    const before = sizes.length;
+    const closed = new Promise((resolve) => { client.onclose = resolve; });
+    const answered = raw({ jsonrpc: '2.0', id: 'i'.repeat(400_000), method: 'tools/call', params: { name: 'inspect_page', arguments: { url: 'https://example.com' } } });
+    const outcome = await Promise.race([closed.then(() => 'closed'), answered.then(() => 'answered'), new Promise((r) => setTimeout(() => r('timeout'), 5000))]);
+    assert.equal(outcome, 'closed');
+    assert.equal(calls.length, 0, 'no PageBolt request');
+    assert.equal(sizes.length, before, 'nothing sent');
   });
 });
 

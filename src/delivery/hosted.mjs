@@ -299,6 +299,106 @@ export function fitMessage({ content, structured, isError }, {
   return done({ isError: errorNow, withheldBinary: withheld, keptBinary: kept, truncatedText: truncated });
 }
 
+// ─── The seal: what transport.send may write ────────────────────
+// fitMessage above SHAPES a result (what to keep, what to withhold, with
+// notes). It is not the guarantee: runTool appends guidance after it, the SDK
+// writes progress notifications and its own errors, and a host may send its
+// own messages. The guarantee is sealMessage, applied to every message at the
+// hosted transport's send (server.mjs sealTransport), measured as the
+// transport writes it: UTF-8 bytes of JSON.stringify(message).
+
+/** Longest request id accepted in hosted mode: UTF-8 bytes of JSON.stringify(id). Integers always fit; a UUID string is 38. */
+export const MAX_REQUEST_ID_BYTES = 256;
+/** The text of a result withheld whole by the seal. */
+export const SEALED_RESULT_TEXT = 'This result was withheld: it did not fit in one message of this hosted endpoint, the most it sends at once. Ask for less (a smaller page, fewer outputs, format "jpeg" or "webp").';
+/** The message of a non-result response (an SDK error) replaced by the seal. */
+export const SEALED_ERROR_MESSAGE = 'Internal error: the response did not fit in one message of this hosted endpoint.';
+/** The admission refusal for an over-long request id (HTTP 400, JSON-RPC -32600, id null). */
+export const REQUEST_ID_TOO_LONG_MESSAGE = `Invalid Request: the request id is longer than ${MAX_REQUEST_ID_BYTES} bytes (as JSON), this hosted endpoint's limit. Use an integer or a short string id.`;
+
+/** UTF-8 bytes of the message exactly as the transport writes it. */
+export function wireBytes(message) {
+  return Buffer.byteLength(JSON.stringify(message), 'utf8');
+}
+
+/** UTF-8 bytes of JSON.stringify(id) (an absent id counts as null). */
+export function requestIdBytes(id) {
+  const s = JSON.stringify(id === undefined ? null : id);
+  return Buffer.byteLength(s === undefined ? 'null' : s, 'utf8');
+}
+
+const hasOwn = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+
+/** True when `message` carries an id (request or response) longer than MAX_REQUEST_ID_BYTES. */
+export function idTooLong(message) {
+  return hasOwn(message, 'id') && requestIdBytes(message.id) > MAX_REQUEST_ID_BYTES;
+}
+
+/**
+ * Admission check for one parsed HTTP POST body (a JSON-RPC message or a
+ * batch), to run BEFORE transport.handleRequest: the transport routes a
+ * response by message.id, so an in-band refusal would have to echo the id.
+ * Returns { ok: true } or { ok: false, status: 400, body } where body is the
+ * JSON-RPC error the SDK itself uses for admission refusals (-32600, id null).
+ * JSON-RPC 2.0 sets no id size limit and MCP requires only a string or an
+ * integer: this is an implementation limit of the hosted endpoint.
+ */
+export function hostedAdmission(parsedBody) {
+  const messages = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
+  if (messages.some(idTooLong)) {
+    return { ok: false, status: 400, body: { jsonrpc: '2.0', error: { code: -32600, message: REQUEST_ID_TOO_LONG_MESSAGE }, id: null } };
+  }
+  return { ok: true };
+}
+
+/**
+ * The seal for one outgoing message and a budget (bytes). Returns
+ *   { message }        send this (the original, or a smaller replacement),
+ *   { drop: true }     a notification over budget: send nothing, keep going,
+ *   { fail: true }     nothing within budget exists (only possible when the
+ *                      id limit was bypassed): send nothing, close.
+ * Steps, each only while still over budget:
+ *   a. a tool error result whose last text item starts with "How to fix: "
+ *      loses that item;
+ *   b. a result with a content array becomes { content: [SEALED_RESULT_TEXT],
+ *      isError: true }; any other response becomes JSON-RPC error -32603 with
+ *      SEALED_ERROR_MESSAGE; a notification is dropped;
+ *   c. otherwise fail.
+ * The id is never changed.
+ */
+export function sealMessage(message, budget) {
+  if (wireBytes(message) <= budget) return { message };
+  let m = message;
+  const result = hasOwn(m, 'result') ? m.result : undefined;
+  if (result && result.isError === true && Array.isArray(result.content) && result.content.length > 0) {
+    const last = result.content[result.content.length - 1];
+    if (last && last.type === 'text' && typeof last.text === 'string' && last.text.startsWith('How to fix: ')) {
+      m = { ...m, result: { ...result, content: result.content.slice(0, -1) } };
+      if (wireBytes(m) <= budget) return { message: m };
+    }
+  }
+  const isResponse = hasOwn(m, 'id') && (hasOwn(m, 'result') || hasOwn(m, 'error'));
+  if (!hasOwn(m, 'id') && typeof m.method === 'string') return { drop: true };
+  if (!isResponse) return { fail: true };
+  const replacement = result && Array.isArray(result.content)
+    ? { result: { content: [{ type: 'text', text: SEALED_RESULT_TEXT }], isError: true }, jsonrpc: '2.0', id: m.id }
+    : { jsonrpc: '2.0', id: m.id, error: { code: -32603, message: SEALED_ERROR_MESSAGE } };
+  if (wireBytes(replacement) <= budget) return { message: replacement };
+  return { fail: true };
+}
+
+// Load-time check: with any admitted id, both replacements fit the smallest budget.
+{
+  const id = 'x'.repeat(MAX_REQUEST_ID_BYTES - 2); // JSON "xxx…" = MAX_REQUEST_ID_BYTES bytes
+  const worst = Math.max(
+    wireBytes({ result: { content: [{ type: 'text', text: SEALED_RESULT_TEXT }], isError: true }, jsonrpc: '2.0', id }),
+    wireBytes({ jsonrpc: '2.0', id, error: { code: -32603, message: SEALED_ERROR_MESSAGE } }),
+  );
+  if (!(requestIdBytes(id) === MAX_REQUEST_ID_BYTES && worst < MIN_MESSAGE_BYTES)) {
+    throw new Error(`delivery/hosted.mjs: the sealed fallback (${worst} bytes) must fit MIN_MESSAGE_BYTES (${MIN_MESSAGE_BYTES})`);
+  }
+}
+
 /** Decoded size of a base64 string (0 for anything else). */
 export function base64Bytes(b64) {
   if (typeof b64 !== 'string' || !b64) return 0;
