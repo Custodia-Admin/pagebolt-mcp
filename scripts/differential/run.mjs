@@ -52,8 +52,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { RULES, BEHAVIOURS, MODES, ROLES, targetBodyAwaited } from './rules.mjs';
+import { RULES, BEHAVIOURS, REDIRECT_202, MODES, ROLES, targetBodyAwaited } from './rules.mjs';
 import { classify, classifySize, reqKey } from './classify.mjs';
+
+const ALL_BEHAVIOURS = [...BEHAVIOURS, ...REDIRECT_202.keys()];
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -204,9 +206,10 @@ function buildMatrix() {
   const out = [];
   for (const t of TOOLS) {
     for (const target of t.targets || [1]) {
-      for (const behaviour of BEHAVIOURS) {
+      const role = ROLES[`${t.tool}${t.variant ? `[${t.variant}]` : ''}`][target];
+      for (const behaviour of ALL_BEHAVIOURS) {
         for (const mode of MODES) {
-          const role = ROLES[`${t.tool}${t.variant ? `[${t.variant}]` : ''}`][target];
+          if (REDIRECT_202.has(behaviour) && (role !== 'enqueue POST' || mode !== 'none')) continue;
           if (mode.endsWith('@body') && !targetBodyAwaited(role, behaviour)) continue;
           for (const id of IDS) {
             const name = `${t.tool}${t.variant ? `[${t.variant}]` : ''} req#${target} ${behaviour} ${mode} id=${idLabel(id)}`;
@@ -260,6 +263,13 @@ async function startStub(scn, trigger) {
       if (idx === scn.target) behaviour = 'http401';
       else if (idx === scn.target + 1) behaviour = 'stalled-headers';
     }
+    const redirect = REDIRECT_202.get(scn.behaviour);
+    if (redirect && isTarget) {
+      res.writeHead(redirect, { location: '/api/v1/video/' });
+      res.end();
+      return;
+    }
+    if (redirect && req.url === '/api/v1/video/') behaviour = 'accepted-no-job-id';
     // 303 See Other on the target; the GET it leads to answers 503 + Retry-After.
     if (scn.behaviour === 'see-other-then-503' && req.url.startsWith('/see-other/')) behaviour = 'http503-retry-after';
     // 303 See Other on the target; the GET it leads to answers 200 with a JSON
@@ -578,7 +588,7 @@ function mdReport(rows, sizeRows, started) {
   lines.push('');
   lines.push(`Scenarios: **${all.length}** (${rows.length} tool-call scenarios + ${sizeRows.length} message-size scenarios). SAME **${count((r) => r.c.status === 'SAME')}**, DOCUMENTED **${count((r) => r.c.status === 'DOCUMENTED')}**, DIFF **${count((r) => r.c.status.startsWith('DIFF'))}**, INVARIANT **${count((r) => r.c.status === 'INVARIANT' || r.c.status === 'DIFF+INVARIANT')}**, INVALID **${count((r) => r.c.status === 'INVALID')}**. Every first-pass failure counts, even when a re-run passes (re-runs are listed as evidence).`);
   lines.push('');
-  lines.push('Dimensions: 21 tool variants (record_video async / sync / async+download) x target request (1st; for record_video async also the poll and the download) x behaviour {' + BEHAVIOURS.join(', ') + '} x mode {' + MODES.join(', ') + '} (@body only where the answer has a body) x request id {' + IDS.map(idLabel).join(', ') + '}; plus message sizes.');
+  lines.push('Dimensions: 21 tool variants (record_video async / sync / async+download) x target request (1st; for record_video async also the poll and the download) x behaviour {' + BEHAVIOURS.join(', ') + '} x mode {' + MODES.join(', ') + '} (@body only where the answer has a body) x request id {' + IDS.map(idLabel).join(', ') + '}; plus async enqueue redirects ending in 202 without a job ID (mode none) and message sizes.');
   lines.push('');
   lines.push('## Documented differences (exact rows: scripts/differential/rules.mjs)');
   for (const [k, v] of Object.entries(RULES)) lines.push(`- **${k}** (${count((r) => r.c.rules.includes(k))} scenarios): ${v}`);
@@ -596,7 +606,7 @@ function mdReport(rows, sizeRows, started) {
   lines.push('');
   lines.push(`| behaviour | ${MODES.join(' | ')} |`);
   lines.push(`|---|${MODES.map(() => '---').join('|')}|`);
-  for (const b of BEHAVIOURS) {
+  for (const b of ALL_BEHAVIOURS) {
     const cells = MODES.map((m) => {
       const rs = rows.filter((r) => r.s.behaviour === b && r.s.mode === m);
       if (!rs.length) return '-';
@@ -623,7 +633,7 @@ function mdReport(rows, sizeRows, started) {
   lines.push('|---|---|---|---|---|---|');
   const firstId = IDS[0];
   const focus = rows.filter((r) => r.s.mode === 'none' && r.s.id === firstId && (
-    r.s.behaviour === 'see-other-then-503'
+    REDIRECT_202.has(r.s.behaviour) || r.s.behaviour === 'see-other-then-503' || r.s.behaviour === 'see-other-then-200'
     || (r.s.tool === 'record_video' && r.s.target === 1 && /^(http429|http429-retry-after|accepted-no-job-id|stalled-body|slow-body|http500-always)$/.test(r.s.behaviour))
     || r.s.behaviour === 'http503-stalled-body'
     || (r.s.name.startsWith('record_video[async+download] req#3') && /^(stalled-body|slow-body|stalled-headers|http503-stalled-body)$/.test(r.s.behaviour))));

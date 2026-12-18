@@ -1779,9 +1779,8 @@ server.tool(
       if (!jobId) {
         const ledger = callContext.getStore()?.ledger;
         if (ledger && ledger.terminal === 'accepted') {
-          // The enqueue POST's own answer was a 2xx without a job id: PageBolt
-          // may already be rendering (and charging) the video, so it is never
-          // sent again. (Base fell back to a synchronous render here: a second POST.)
+          // The ledger recorded acceptance without a job id: PageBolt may
+          // already be rendering (and charging) the video. Don't resubmit.
           throw acceptedBodyError(ledger.status, null, 'its answer had no job id');
         }
         // No evidence the enqueue was accepted (e.g. a redirect answered by
