@@ -3062,15 +3062,31 @@ function registerResources(server) {
     'api-docs',
     'pagebolt://api-docs',
     { description: 'Complete PageBolt API reference with all endpoints, parameters, examples, and plan limits. Read this for detailed documentation beyond tool descriptions.', mimeType: 'text/plain' },
-    async () => {
+    async (_uri, extra) => {
+      // The SDK handler's signal: a cancel (any request id) or a closed
+      // transport (EPIPE) aborts this fetch, also while the body arrives. A
+      // non-success body nobody reads is closed. No deadline: a slow healthy
+      // document is still read to the end (stdin EOF drains, as on base).
+      const cancel = extra && extra.signal;
+      const ac = new AbortController();
+      const onCancel = () => ac.abort();
+      if (cancel) {
+        if (cancel.aborted) ac.abort();
+        else cancel.addEventListener('abort', onCancel, { once: true });
+      }
+      let started = false;
       try {
-        const res = await fetch(`${BASE_URL}/llms-full.txt`);
+        const res = await fetch(`${BASE_URL}/llms-full.txt`, { signal: ac.signal });
         if (res.ok) {
+          started = true;
           const text = await res.text();
           return { contents: [{ uri: 'pagebolt://api-docs', text, mimeType: 'text/plain' }] };
         }
       } catch (_) {
         // fall through to embedded fallback
+      } finally {
+        if (cancel) cancel.removeEventListener('abort', onCancel);
+        if (!started && !ac.signal.aborted) ac.abort();
       }
       return {
         contents: [{
