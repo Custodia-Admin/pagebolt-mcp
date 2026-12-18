@@ -106,14 +106,15 @@ for (const [label, args, file, id] of [
   });
 }
 
-test('stdio: the request deadline covers a stalled HTTP body (MCP-DIST-6)', async () => {
-  const never = new Promise(() => {});
-  await withStdioServer(stalledBody({ plan: 'starter', usage: { current: 1, limit: 2, remaining: 1 } }, never), async (srv, stub) => {
-    const started = Date.now();
-    const r = await srv.request('tools/call', { name: 'check_usage', arguments: {} }, { timeoutMs: 5000 });
-    assert.equal(r.result.isError, true);
-    assert.match(r.result.content[0].text, /request timed out after 0\.3s/);
-    assert.ok(Date.now() - started < 3000);
+test('stdio: a slow HTTP body is read to the end, as on base (the request deadline ends at the response headers)', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await withStdioServer(stalledBody({ plan: 'starter', usage: { current: 1, limit: 2, remaining: 1 } }, gate), async (srv, stub) => {
+    const pending = srv.request('tools/call', { name: 'check_usage', arguments: {} }, { timeoutMs: 8000 });
+    await sleep(900); // three request deadlines: base never applied it to the body
+    release();
+    const r = await pending;
+    assert.notEqual(r.result.isError, true, JSON.stringify(r.result.content));
     assert.equal(stub.requests.length, 1);
   }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300' } });
 });

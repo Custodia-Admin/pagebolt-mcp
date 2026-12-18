@@ -138,10 +138,6 @@ function sleep(ms, signal) {
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 1;
 const REQUEST_TIMEOUT_MS = 120_000;
-// Once PageBolt has accepted a non-GET request (2xx), the work is queued or done
-// and billable: its response body gets this many request timeouts (default
-// 600 s) to arrive, and it is never sent again, whatever happens to the body.
-const ACCEPTED_BODY_FACTOR = 5;
 
 function requestTimeoutMs() {
   // Test hook: PAGEBOLT_MCP_REQUEST_TIMEOUT_MS (clamped 10 ms - 10 min). Default 120 s.
@@ -156,13 +152,10 @@ function throwIfCancelled() {
 }
 
 /**
- * The body of an accepted (2xx) non-GET answer did not arrive in time (`ms`),
- * could not be read (`cause`: connection reset, invalid JSON) or lacked what
- * was needed (`what`). Never resent.
+ * The body of an accepted (2xx) non-GET answer could not be read (`cause`:
+ * connection reset, invalid JSON) or lacked what was needed (`what`). Never resent.
  */
-function acceptedBodyError(status, ms, cause, what = cause
-  ? `its response body could not be read (${cause.message || cause})`
-  : `its response body did not arrive within ${ms / 1000}s`) {
+function acceptedBodyError(status, cause, what = `its response body could not be read (${cause && (cause.message || cause)})`) {
   const err = new Error(`PageBolt API error: PageBolt accepted the request (HTTP ${status}) but ${what}. ` +
     'The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again.');
   err.accepted = true;
@@ -184,7 +177,6 @@ async function callApi(endpoint, options = {}) {
   const ctx = callContext.getStore();
   const cancel = ctx && ctx.signal;
   const timeoutMs = requestTimeoutMs();
-  const timeoutError = () => new Error(`PageBolt API error: request timed out after ${timeoutMs / 1000}s. The target site may be slow or unresponsive.`);
 
   let lastError;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -192,18 +184,15 @@ async function callApi(endpoint, options = {}) {
     // Guidance describes the final attempt only: forget an earlier attempt's
     // HTTP error (a 401 followed by a retry that times out is a timeout).
     if (ctx) ctx.lastApiError = null;
-    // The deadline and the cancellation hook stay armed until the response BODY
-    // has been read (guardBody), not only until the headers arrive: a stalled
-    // body times out, and a cancel during the body stops the call before
-    // anything is written. release() disarms both; it is idempotent.
+    // Base timing exactly: the ONLY timer is the request deadline up to the
+    // response headers, cleared as soon as they arrive. The body then takes
+    // as long as it takes (as on base). The cancellation hook alone stays
+    // armed until the body has been read (guardBody); release() disarms it.
     const controller = new AbortController();
-    let timer = setTimeout(() => controller.abort(), timeoutMs);
-    const onCancel = () => { clearTimeout(timer); controller.abort(); };
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onCancel = () => controller.abort();
     if (cancel) cancel.addEventListener('abort', onCancel, { once: true });
-    const release = () => {
-      clearTimeout(timer);
-      if (cancel) cancel.removeEventListener('abort', onCancel);
-    };
+    const release = () => { if (cancel) cancel.removeEventListener('abort', onCancel); };
     // release() and close the response: a body nobody will read (a discarded
     // 503 before a retry, an unread body when the call ends) must not keep the
     // connection, and with it the process, alive. A no-op once a body was read.
@@ -211,29 +200,19 @@ async function callApi(endpoint, options = {}) {
       release();
       if (!controller.signal.aborted) controller.abort();
     };
-    const abortError = () => (cancel && cancel.aborted ? cancelledError() : timeoutError());
     let handedOff = false;
 
     try {
       const res = await fetch(url, { method, headers, body, signal: controller.signal });
+      clearTimeout(timer);
 
       if (res.ok) {
         if (ctx) ctx.lastApiError = null;
         handedOff = true;
-        if (method === 'GET') {
-          return guardBody(res, { signal: controller.signal, release: dispose, abortError, ctx, endpoint, method });
-        }
         // Accepted (2xx) non-GET: PageBolt has queued or done the work, so the
-        // request must never be sent again (no retry here, and callers must not
-        // fall back to another submission: errors reading this body carry
-        // `accepted`). The body gets its own, longer deadline from now on.
-        clearTimeout(timer);
-        const acceptedMs = timeoutMs * ACCEPTED_BODY_FACTOR;
-        timer = setTimeout(() => controller.abort(), acceptedMs);
-        const acceptedAbortError = () => (cancel && cancel.aborted
-          ? cancelledError()
-          : acceptedBodyError(res.status, acceptedMs));
-        return guardBody(res, { signal: controller.signal, release: dispose, abortError: acceptedAbortError, ctx, endpoint, method, acceptedStatus: res.status });
+        // request must never be sent again (errors reading this body carry
+        // `accepted`, and callers must not fall back to another submission).
+        return guardBody(res, { signal: controller.signal, release: dispose, ctx, endpoint, method, acceptedStatus: method === 'GET' ? null : res.status });
       }
 
       if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES) {
@@ -247,13 +226,13 @@ async function callApi(endpoint, options = {}) {
       let errorMsg;
       let errJson = null;
       try {
-        errJson = await guardBody(res, { signal: controller.signal, release, abortError }).json();
+        errJson = await guardBody(res, { signal: controller.signal, release }).json();
         errorMsg = errJson.error || JSON.stringify(errJson);
         // Surface structured fields from PageBolt's clearer browser errors
         if (errJson.code) errorMsg += ` [${errJson.code}]`;
         if (errJson.hint) errorMsg += ` Hint: ${errJson.hint}`;
       } catch {
-        if (controller.signal.aborted) throw abortError();
+        if (cancel && cancel.aborted) throw cancelledError();
         errorMsg = `HTTP ${res.status} ${res.statusText}`;
       }
       const httpErr = new Error(`PageBolt API error (${res.status}): ${errorMsg}`);
@@ -268,9 +247,12 @@ async function callApi(endpoint, options = {}) {
       httpErr.retryAfterHeader = res.headers.get('retry-after');
       throw httpErr;
     } catch (err) {
+      clearTimeout(timer);
       release();
       if (cancel && cancel.aborted) throw cancelledError();
-      if (err.name === 'AbortError' || controller.signal.aborted) throw timeoutError();
+      if (err.name === 'AbortError') {
+        throw new Error(`PageBolt API error: request timed out after ${timeoutMs / 1000}s. The target site may be slow or unresponsive.`);
+      }
       lastError = err;
       if (ctx) ctx.lastApiError = err;
       if (attempt < MAX_RETRIES && !err.finalClientError && !err.message.startsWith('PageBolt API error:')) {
@@ -286,28 +268,29 @@ async function callApi(endpoint, options = {}) {
 }
 
 /**
- * Keep a request's deadline and cancellation armed while its body is read:
- * json()/text()/arrayBuffer()/blob() reject with the cancel (or timeout) error
- * as soon as the request is aborted, even when the body stalls, and release()
- * runs once the body has been read. The tool call's context also runs it when
- * the call ends, for responses whose body is never read. Inside a tool call each
- * parsed JSON body is kept (structuredContent is built from them).
+ * Keep a request's cancellation armed while its body is read: json()/text()/
+ * arrayBuffer()/blob() reject with the cancel error as soon as the client
+ * cancels, even when the body stalls, and release() runs once the body has
+ * been read. There is no timer here: a body takes as long as it takes, as on
+ * base. The tool call's context also runs release() when the call ends, for
+ * responses whose body is never read. Inside a tool call each parsed JSON body
+ * is kept (structuredContent is built from them).
  */
-function guardBody(res, { signal, release, abortError, ctx, endpoint, method, acceptedStatus = null }) {
+function guardBody(res, { signal, release, ctx, endpoint, method, acceptedStatus = null }) {
   if (ctx) ctx.releases.push(release);
   const guard = (read) => async (...args) => {
     let onAbort;
     try {
-      if (signal.aborted) throw abortError();
+      if (signal.aborted) throw cancelledError();
       const aborted = new Promise((_, reject) => {
-        onAbort = () => reject(abortError());
+        onAbort = () => reject(cancelledError());
         signal.addEventListener('abort', onAbort, { once: true });
       });
       const reading = Promise.resolve().then(() => read(...args));
       reading.catch(() => {}); // the abort may win the race; never leave it unhandled
       return await Promise.race([reading, aborted]);
     } catch (err) {
-      const e = signal.aborted ? abortError() : err;
+      const e = signal.aborted ? cancelledError() : err;
       // Reading an accepted answer failed: mark it so that no caller resubmits
       // the request (see record_video's sync fallback). The message is kept.
       if (acceptedStatus && e && typeof e === 'object' && !e.cancelled) {
@@ -1678,7 +1661,7 @@ server.tool(
         if (asyncErr.accepted) {
           throw /accepted the request/.test(asyncErr.message || '')
             ? asyncErr
-            : acceptedBodyError(asyncErr.acceptedStatus || 202, null, asyncErr);
+            : acceptedBodyError(asyncErr.acceptedStatus || 202, asyncErr);
         }
         // Async likely unavailable (older API / plan) — fall back to sync.
         return await recordSync();
@@ -1694,7 +1677,7 @@ server.tool(
         // PageBolt accepted the request (2xx) but sent no job id: it may already
         // be rendering (and charging) the video, so it is never sent again.
         // (Base fell back to a synchronous render here: a second POST.)
-        throw acceptedBodyError(enqueueStatus, null, null, 'its answer had no job id');
+        throw acceptedBodyError(enqueueStatus, null, 'its answer had no job id');
       }
 
       let job;
@@ -1735,12 +1718,9 @@ server.tool(
       let inlineData = null;
       let downloadFailed = false;
       if (wantsLocalFile && output.file_url) {
-        // The request deadline bounds INACTIVITY here (no headers, or no new
-        // bytes, for that long), not the total time: a large video on a slow
-        // link keeps downloading as long as data flows, as on base, while a
-        // stalled download gives up. A cancel stops it, and a response that is
-        // not read (non-2xx) or not finished is closed so it cannot keep the
-        // connection or the process alive.
+        // As on base: no timer (undici's own limits apply). A cancel stops it,
+        // and a response that is not read (non-2xx) or not finished is closed
+        // so it cannot keep the connection or the process alive.
         const dl = new AbortController();
         const cancelSignal = callContext.getStore()?.signal;
         const onCancel = () => dl.abort();
@@ -1748,31 +1728,16 @@ server.tool(
           if (cancelSignal.aborted) dl.abort();
           else cancelSignal.addEventListener('abort', onCancel, { once: true });
         }
-        const idleMs = requestTimeoutMs();
-        let dlTimer = setTimeout(() => dl.abort(), idleMs);
-        const stillActive = () => { clearTimeout(dlTimer); dlTimer = setTimeout(() => dl.abort(), idleMs); };
         try {
           const fileRes = await fetch(output.file_url, { headers: { 'x-api-key': API_KEY }, signal: dl.signal });
           if (fileRes.ok) {
-            stillActive();
-            const chunks = [];
-            if (fileRes.body) {
-              for await (const chunk of fileRes.body) {
-                chunks.push(chunk);
-                stillActive();
-              }
-            } else {
-              chunks.push(new Uint8Array(await fileRes.arrayBuffer()));
-            }
-            inlineData = Buffer.concat(chunks).toString('base64');
-            if (!inlineData) inlineData = null;
+            inlineData = Buffer.from(await fileRes.arrayBuffer()).toString('base64');
           } else {
             downloadFailed = true;
           }
         } catch (_dlErr) {
           downloadFailed = true;
         } finally {
-          clearTimeout(dlTimer);
           if (cancelSignal) cancelSignal.removeEventListener('abort', onCancel);
           if (!dl.signal.aborted) dl.abort(); // no-op once the body was read
         }

@@ -1,9 +1,10 @@
-// Cancellation and the per-request deadline must cover the response BODY, not
-// only the headers: a client cancel while the body is still arriving must not
-// write a file afterwards, a stalled body must not keep the call (and its
-// keep-alive timer) alive, and the 120 s deadline applies until the body is read
-// (audit finding MCP-DIST-6). In-memory harness; test/stdio.test.mjs repeats the
-// file cases over a real stdio process and real HTTP.
+// Cancellation covers the response BODY, not only the headers: a client cancel
+// while the body is still arriving must not write a file afterwards, and must
+// not leave the call (or its keep-alive timer) alive. The request deadline is
+// base's: one timer per request, from the request to the response headers,
+// cleared as soon as the headers arrive (acceptance (b) of the round-4 plan).
+// In-memory harness; test/stdio.test.mjs repeats the file cases over a real
+// stdio process and real HTTP.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -115,23 +116,42 @@ test('cancelling record_video while a poll response body is stalled ends the cal
   });
 });
 
-test('the request deadline covers the response body: a stalled body times out with the usual error', async () => {
+test('exactly one request-abort timer in src, and it is cleared when the response headers arrive', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = ['../src/index.mjs', '../src/stdio-transport.mjs'].map((f) => readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
+  // A timer whose callback aborts something (a request).
+  const abortTimers = src.match(/setTimeout\(\s*\(\)\s*=>\s*[\w.]+\.abort\(/g) || [];
+  assert.equal(abortTimers.length, 1, `request-abort timers in src: ${JSON.stringify(abortTimers)}`);
+  // The dynamic check: a body that takes four request deadlines is read, and
+  // the request's deadline timer is gone as soon as the headers are in.
   const prev = process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS;
   process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS = '200';
   try {
-    await withClient(() => slowBody({ plan: 'starter', usage: { current: 1, limit: 2, remaining: 1 } }, new Promise(() => {})), async (client, calls) => {
-      const started = Date.now();
-      const r = await Promise.race([
-        client.callTool({ name: 'check_usage', arguments: {} }),
-        wait(3000).then(() => 'still pending after 3000ms'),
-      ]);
-      assert.notEqual(r, 'still pending after 3000ms', 'a stalled body must hit the request deadline');
-      assert.equal(r.isError, true);
-      assert.match(r.content[0].text, /PageBolt API error: request timed out after 0\.2s\. The target site may be slow or unresponsive\./);
-      assert.ok(Date.now() - started < 2000);
-      assert.equal(calls.length, 1, 'a timeout is not retried (same as a header timeout)');
+    await trackTimers(async () => {
+      const live = new Set();
+      const { setTimeout: st, clearTimeout: ct } = globalThis;
+      globalThis.setTimeout = (f, ms, ...a) => {
+        if (ms !== 200) return st(f, ms, ...a);
+        const h = st((...x) => { live.delete(h); f(...x); }, ms, ...a);
+        live.add(h);
+        return h;
+      };
+      globalThis.clearTimeout = (h) => { live.delete(h); return ct(h); };
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      let liveAtHeaders = null;
+      await withClient(() => {
+        st(() => { liveAtHeaders = live.size; }, 50); // headers are in; body still arriving
+        st(() => release(), 800);
+        return slowBody({ plan: 'starter', usage: { current: 1, limit: 2, remaining: 1 } }, gate);
+      }, async (client, calls) => {
+        const r = await client.callTool({ name: 'check_usage', arguments: {} });
+        assert.notEqual(r.isError, true, JSON.stringify(r.content));
+        assert.equal(calls.length, 1);
+      });
+      assert.equal(liveAtHeaders, 0, 'the request deadline is cleared at the headers, not kept for the body');
     });
   } finally {
-    process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS = prev;
+    if (prev === undefined) delete process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS; else process.env.PAGEBOLT_MCP_REQUEST_TIMEOUT_MS = prev;
   }
 });

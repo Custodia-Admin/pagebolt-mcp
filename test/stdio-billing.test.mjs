@@ -3,7 +3,9 @@
 // whatever happens while the response body arrives. Base 31fb519 kept reading
 // the body of an accepted enqueue (no body deadline) and then polled the job:
 // one POST, one hosted video. Reviewer case (round 2, must-fix 1), scaled down:
-// request deadline 1 s, enqueue body completed after 1.5 s.
+// request deadline 1 s, enqueue body completed after 1.5 s. Where base's body
+// read FAILED (cut off, or undici's own 300 s body timeout), base re-sent the
+// video synchronously: a second billable render. HEAD sends nothing more.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
@@ -49,16 +51,22 @@ test('stdio: an accepted (202) enqueue whose body completes after the request de
   }, { env: ENV });
 });
 
-test('stdio: an accepted (202) enqueue whose body never completes fails with a clear error and is not resubmitted', async () => {
-  await withStdioServer(slowEnqueue(null), async (srv, stub, work) => {
-    const started = Date.now();
+test('stdio: an accepted (202) enqueue whose body stalls past the request deadline and is then cut off fails clearly and is not resubmitted', async () => {
+  await withStdioServer((req, res, body) => {
+    if (JSON.parse(body).async !== true) { // a synchronous resubmission (must never happen)
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ data: Buffer.from('SECOND-RENDER').toString('base64'), format: 'mp4' }));
+    }
+    res.writeHead(202, { 'content-type': 'application/json' });
+    res.write(' ');
+    setTimeout(() => res.socket.destroy(), 1500); // like undici's body timeout ending it
+  }, async (srv, stub, work) => {
     const r = await srv.request('tools/call', { name: 'record_video', arguments: { steps: NAV } }, { timeoutMs: 15000 });
     assert.ok(r.result, JSON.stringify(r).slice(0, 300));
     assert.equal(r.result.isError, true);
     assert.deepEqual(stub.requests.map((q) => `${q.method} ${q.url}`), ['POST /api/v1/video'], 'one POST only: the accepted job is never sent again');
     assert.match(r.result.content[0].text, /accepted the request \(HTTP 202\)/);
     assert.match(r.result.content[0].text, /not resent/);
-    assert.ok(Date.now() - started < 12000);
     assert.deepEqual(readdirSync(work), []);
   }, { env: ENV });
 });

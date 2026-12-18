@@ -1,6 +1,6 @@
 // Real-stdio lifecycle regressions: responses the server stops reading are
 // disposed (their connection closed), so nothing keeps running after a cancel
-// or a deadline, and the process exits after stdin EOF.
+// or after the call ends, and the process exits after stdin EOF.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
@@ -32,15 +32,36 @@ test('stdio: cancelling while a 503 body is stalled closes that response, and th
   });
 });
 
-test('stdio: after the deadline every stalled 503 response is closed, and the process exits after stdin EOF', async () => {
-  await withStdioServer(stalled503, async (srv, stub) => {
+test('stdio: a 503 error body that arrives after the request deadline is read (base\'s answer); every response is closed', async () => {
+  let n = 0;
+  await withStdioServer((req, res) => {
+    n++;
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.write('{"error":"bu');
+    if (n === 2) setTimeout(() => res.end('sy"}'), 450); // the final attempt's body, after the 300 ms deadline
+  }, async (srv, stub) => {
     const r = await srv.request('tools/call', { name: 'check_usage', arguments: {} }, { timeoutMs: 8000 });
     assert.equal(r.result.isError, true);
-    assert.match(r.result.content[0].text, /timed out after 0\.3s/);
+    assert.equal(r.result.content[0].text, 'Usage check error: PageBolt API error (503): busy');
     assert.equal(stub.requests.length, 2, 'one retry, as on base');
     await sleep(200);
     assert.deepEqual(stub.requests.map((q) => q.closed), [true, true], 'no response is left connected');
     assert.ok(await exitsAfterEof(srv, 3000), 'process exits after stdin EOF');
+  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300' } });
+});
+
+test('stdio: a failed error-body read gives base\'s "PageBolt API error (S): HTTP S text", never a timeout', async () => {
+  let n = 0;
+  await withStdioServer((req, res) => {
+    n++;
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.write('{"error":"bo');
+    setTimeout(() => res.socket.destroy(), 450); // cut off after the 300 ms deadline
+  }, async (srv, stub) => {
+    const r = await srv.request('tools/call', { name: 'check_usage', arguments: {} }, { timeoutMs: 8000 });
+    assert.equal(r.result.isError, true);
+    assert.equal(r.result.content[0].text, 'Usage check error: PageBolt API error (500): HTTP 500 Internal Server Error');
+    assert.equal(stub.requests.length, 2, 'base retries after a 500 once');
   }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300' } });
 });
 
@@ -117,20 +138,22 @@ const hostedVideo = (download) => (req, res) => {
 };
 const ASYNC_SAVE = { name: 'record_video', arguments: { steps: [{ action: 'navigate', url: 'https://example.com' }], async: true, saveTo: 'v.mp4' } };
 
-test('stdio: the hosted-video download is under the request deadline (stalled body -> hosted URL, no file, connection closed)', async () => {
+test('stdio: cancelling during a stalled hosted-video download closes it: no file, no answer, process exits after EOF', async () => {
   await withStdioServer(hostedVideo((req, res) => {
     res.writeHead(200, { 'content-type': 'video/mp4' });
     res.write('FAKE'); // the rest never comes
   }), async (srv, stub, work) => {
-    const started = Date.now();
-    const r = await srv.request('tools/call', ASYNC_SAVE, { timeoutMs: 6000 });
-    assert.notEqual(r.result.isError, true);
-    assert.match(r.result.content.map((c) => c.text || '').join('\n'), /https:\/\/pagebolt\.dev\/v\/job_h/);
-    assert.ok(Date.now() - started < 4000, 'the download gave up at the request deadline');
-    assert.deepEqual(readdirSync(work), []);
+    srv.send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: ASYNC_SAVE });
+    await until(() => stub.requests.some((q) => q.url === '/v/job_h/file'));
     await sleep(100);
-    assert.deepEqual(stub.requests.filter((q) => !q.closed).map((q) => q.url), [], 'no response left connected');
-  }, { env: { PAGEBOLT_MCP_REQUEST_TIMEOUT_MS: '300', PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
+    srv.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 5, reason: 'stop' } });
+    await until(() => stub.requests.every((q) => q.closed), 2000).catch(() => {});
+    assert.deepEqual(stub.requests.filter((q) => !q.closed).map((q) => q.url), [], 'the download is closed after the cancel');
+    await sleep(200);
+    assert.deepEqual(readdirSync(work), []);
+    assert.equal(srv.messages.find((m) => m.id === 5), undefined, 'a cancelled request is not answered');
+    assert.ok(await exitsAfterEof(srv, 3000), 'process exits after stdin EOF');
+  }, { env: { PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
 });
 
 test('stdio: a failed hosted-video download (503, body never finishes) is closed, and the process exits after stdin EOF', async () => {
@@ -147,7 +170,7 @@ test('stdio: a failed hosted-video download (503, body never finishes) is closed
   }, { env: { PAGEBOLT_MCP_POLL_INTERVAL_MS: '20' } });
 });
 
-test('stdio: a hosted-video download that keeps sending data is not cut off by the deadline (it bounds inactivity)', async () => {
+test('stdio: a hosted-video download that keeps sending data for longer than the request deadline is written (no download timer, as on base)', async () => {
   await withStdioServer(hostedVideo(async (req, res) => {
     res.writeHead(200, { 'content-type': 'video/mp4' });
     for (let i = 0; i < 8; i++) { res.write('CHUNK'); await sleep(100); } // 800 ms in total, never idle for 300 ms
