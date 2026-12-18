@@ -242,6 +242,10 @@ export function fitMessage({ content, structured, isError }, {
   const textNeed = textIdx.map((i) => jsonBytes(original[i].text) - 2);
   const totalText = textNeed.reduce((a, b) => a + b, 0);
   let avail = limit - skeleton - (textIdx.length ? truncNoteMax : 0);
+  // Only an error that already needs truncation makes room for runTool's
+  // usual guidance. Fitting errors returned above keep their entire text;
+  // the transport seal drops optional guidance if the combination is too big.
+  if (isError && totalText > avail) avail -= 4096;
   // A text tool (observe_page) keeps all its text before any image; a tool
   // whose product is the binary keeps a floor of text, then the binaries.
   const floor = textFirst ? totalText : Math.min(totalText, TEXT_FLOOR_BYTES);
