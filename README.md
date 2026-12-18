@@ -462,6 +462,17 @@ Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `regis
 | `ELEVENLABS_API_KEY` | No | — | The user's own ElevenLabs key for `audioGuide.provider: "elevenlabs"` and `list_elevenlabs_voices`; sent only as a header, never stored by PageBolt |
 | `PAGEBOLT_MCP_STRUCTURED` | No | off | `1` turns on output schemas and `structuredContent` (see Protocol features: keep it off if answers can approach 10 MiB) |
 
+### Embedding the server (`pagebolt-mcp/server`)
+
+```js
+import { createPageboltServer } from 'pagebolt-mcp/server';
+
+const server = createPageboltServer({ apiKey: process.env.PAGEBOLT_API_KEY }); // unconnected McpServer
+await server.connect(myTransport);
+```
+
+Importing `pagebolt-mcp/server` reads no environment variable and starts nothing; each server keeps its own key, so one process can serve several keys. Options: `apiKey`, `baseUrl`, `mode` (`'stdio'`, the CLI's behaviour, or `'hosted'`, the profile used by PageBolt's own hosted endpoint: no file writes, links instead of files, job handles for videos), `userAgent`, `fetch`, `requestContext`.
+
 ---
 
 ## Pricing

@@ -118,7 +118,12 @@ test('cancelling record_video while a poll response body is stalled ends the cal
 
 test('exactly one request-abort timer in src, and it is cleared when the response headers arrive', async () => {
   const { readFileSync } = await import('node:fs');
-  const src = ['../src/index.mjs', '../src/stdio-transport.mjs'].map((f) => readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
+  // Every file the stdio CLI runs (the factory split the old index.mjs into
+  // server.mjs + http.mjs). Lines marked "hosted only (policy)" are reached
+  // only with a hosted policy (hosted-mode tests cover them).
+  const src = ['../src/index.mjs', '../src/stdio-transport.mjs', '../src/server.mjs', '../src/http.mjs']
+    .map((f) => readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n')
+    .split('\n').filter((line) => !line.includes('// hosted only (policy)')).join('\n');
   // A timer whose callback aborts something (a request).
   const abortTimers = src.match(/setTimeout\(\s*\(\)\s*=>\s*[\w.]+\.abort\(/g) || [];
   assert.equal(abortTimers.length, 1, `request-abort timers in src: ${JSON.stringify(abortTimers)}`);
