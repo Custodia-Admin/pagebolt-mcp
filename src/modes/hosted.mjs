@@ -10,7 +10,7 @@
  *    the API supplies them; small results inline (<= 4 MiB).
  *  - Job-handle video: record_video enqueues (Idempotency-Key), waits at most
  *    30 s (the API's long-poll cap) and returns {job_id, status, poll_after_s};
- *    get_job waits up to 30 s and returns fresh signed links.
+ *    get_job requests up to 30 s of waiting and returns the available links.
  *  - Pinned upstream: the key goes to `baseUrl` only; redirects are never
  *    followed; file URLs are never fetched.
  *  - Retries (once) only on an HTTP status the API never charges (429, 5xx)
@@ -445,8 +445,8 @@ Text from third-party pages (observe_page, inspect_page, act_on_page, page metad
 
 ## Videos (record_video)
 - record_video enqueues a render job and waits up to wait_s seconds (max ${HOSTED_MAX_WAIT_S}). If it is still rendering you get {job_id, status, poll_after_s}: call get_job with job_id and wait_s: ${HOSTED_MAX_WAIT_S} until status is completed or failed. Cancelling the call stops the wait only; the render continues and is charged if it succeeds.
-- Identical arguments are one job: calling record_video again with the same arguments returns the same job instead of rendering (and charging) twice.
-- A completed job carries a signed download link that expires after at most 1 hour; call get_job again for a fresh one.
+- Check the existing job instead of resubmitting: a repeat render can charge again.
+- Private watch links require the account owner to sign in. Use a signed download link only if returned.
 - Add a "note" to every step except wait/wait_for. Don't add wait steps between actions (pace sets the timing). No zoom unless the user asks. A good demo has 5-15 action steps.
 - Narration: audioGuide with per-step "narration", or one "script" with {{N}} markers. provider "elevenlabs" needs the user's ElevenLabs key in the X-ElevenLabs-Key header of this MCP connection (never in the chat).
 
@@ -464,9 +464,9 @@ export const HOSTED_INSTRUCTIONS = hostedInstructions({ budget: DEFAULT_MESSAGE_
 const hostedDescriptions = ({ inlineMax }) => ({
   generate_pdf: `Render a URL or HTML to PDF (paper size, margins, headers/footers, page ranges, scale). Returns a signed download link (resource link, expires) when PageBolt hosts the file, otherwise the PDF embedded in the result (up to ${formatBytes(inlineMax)}). Writes no files. Costs 1 request.`,
   take_screenshot: `Capture a screenshot of a URL, HTML, or Markdown content. Supports device emulation, ad/chat/tracker blocking, metadata extraction, geolocation, timezone, styling (macOS/Windows frames, gradient/glass backgrounds, shadows), and more. Returns the image inline (PNG, JPEG, or WebP; up to ${formatBytes(inlineMax)}). Costs 1 request.`,
-  record_video: `Record a professional demo video of a multi-step browser automation sequence (MP4/WebM/GIF with cursor highlighting, click effects, step notes, browser frame, backgrounds, narration). Enqueues a render job, waits up to wait_s seconds (max ${HOSTED_MAX_WAIT_S}) and returns {job_id, status, poll_after_s}; when it is done, the result carries a signed download link (expires within 1 hour; get_job gives a fresh one). If still rendering, call get_job with job_id and wait_s. Identical arguments return the same job (no second render or charge). Costs 3 API requests, charged only on success. BEST PRACTICE: 5-15 action steps, no wait steps between actions (pace handles timing), no zoom unless asked.`,
-  get_job: `Get one async job by id (e.g. a record_video render): its status, the error if it failed, and when completed its output with a FRESH signed download link (expires within 1 hour). wait_s (max ${HOSTED_MAX_WAIT_S}) waits server-side for the job to finish before answering. Job status requests may count toward your plan's requests: prefer one call with wait_s over many short polls.`,
-  list_jobs: 'List recent async jobs (e.g. videos enqueued by record_video): id, type, status, timestamps; failed jobs\' errors (untrusted). Use get_job for one job\'s output and a fresh download link. Job status requests may count toward your plan\'s requests.',
+  record_video: `Record a multi-step browser demo (MP4/WebM/GIF with cursor highlighting, click effects, step notes, browser frame, backgrounds, narration). Enqueues a render job, waits up to wait_s seconds (max ${HOSTED_MAX_WAIT_S}) and returns {job_id, status, poll_after_s}. Private watch links require the account owner to sign in. If still rendering, call get_job with job_id after poll_after_s. Resubmitting can charge again. Costs 3 API requests, charged only on success. BEST PRACTICE: 5-15 action steps, no wait steps between actions (pace handles timing), no zoom unless asked.`,
+  get_job: `Get one async job by id: status, error if failed, or output when completed. Private watch links require the account owner to sign in. A signed download link is optional. wait_s requests up to ${HOSTED_MAX_WAIT_S} seconds of waiting; the API may return immediately.`,
+  list_jobs: 'List recent async jobs (e.g. videos enqueued by record_video): id, type, status, timestamps; failed jobs\' errors (untrusted). Use get_job for one job\'s output.',
   list_elevenlabs_voices: 'List the voices in the user\'s OWN ElevenLabs account (bring your own key), to pick audioGuide.elevenlabs.voiceId for record_video with provider "elevenlabs". The key comes from the X-ElevenLabs-Key header of this MCP connection; PageBolt uses it for this call only and never stores it. Free.',
 });
 
@@ -1009,7 +1009,7 @@ export function hostedProfile(h) {
         return line;
       });
       const errorBlock = errors.length ? `\n\n${wrapUntrusted(`Job errors:\n${errors.join('\n')}`)}` : '';
-      return { content: [{ type: 'text', text: `Async jobs (${jobs.length}):\n${lines.join('\n')}\nUse get_job for a job's output and a fresh download link.${errorBlock}` }] };
+      return { content: [{ type: 'text', text: `Async jobs (${jobs.length}):\n${lines.join('\n')}\nUse get_job for a job's output.${errorBlock}` }] };
     } catch (err) {
       return errorResult('List jobs error', err);
     }
@@ -1129,7 +1129,7 @@ export function hostedProfile(h) {
         handler = recordVideo;
         break;
       case 'get_job':
-        shape = { ...shape, wait_s: WAIT_S().optional().describe(`Wait up to this many seconds (0-${HOSTED_MAX_WAIT_S}, default 0) for the job to finish before answering; the API answers as soon as it does.`) };
+        shape = { ...shape, wait_s: WAIT_S().optional().describe(`Request up to this many seconds of waiting (0-${HOSTED_MAX_WAIT_S}, default 0). The API may return immediately.`) };
         handler = getJob;
         break;
       case 'list_elevenlabs_voices': handler = listElevenLabsVoices; break;

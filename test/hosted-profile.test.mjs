@@ -727,6 +727,16 @@ function strings(o, path, out) {
   return out;
 }
 
+test('hosted video discovery explains private playback and never promises duplicate suppression', async () => {
+  await withServer({ handler: stubApi() }, async (client) => {
+    const { tools } = await client.listTools();
+    const video = tools.find(t => t.name === 'record_video');
+    assert.match(video.description, /private.*sign/i);
+    assert.match(video.description, /charge again/i);
+    assert.doesNotMatch(client.getInstructions(), /Identical arguments are one job|A completed job carries a signed download/);
+  });
+});
+
 test('hosted text: tools, instructions and every prompt variant never mention session tools', async () => {
   await withServer({ handler: stubApi() }, async (client) => {
     const all = [];
