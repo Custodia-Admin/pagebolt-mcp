@@ -463,6 +463,23 @@ Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `regis
 | `ELEVENLABS_API_KEY` | No | — | The user's own ElevenLabs key for `audioGuide.provider: "elevenlabs"` and `list_elevenlabs_voices`; sent only as a header, never stored by PageBolt |
 | `PAGEBOLT_MCP_STRUCTURED` | No | off | `1` turns on output schemas and `structuredContent` (see Protocol features: keep it off if answers can approach 10 MiB) |
 
+### Embedding the server (`pagebolt-mcp/server`)
+
+```js
+import { createPageboltServer } from 'pagebolt-mcp/server';
+
+const server = createPageboltServer({ apiKey: process.env.PAGEBOLT_API_KEY }); // unconnected McpServer
+await server.connect(myTransport);
+```
+
+Importing `pagebolt-mcp/server` reads no environment variable and starts nothing; each server keeps its own key, so one process can serve several keys. Options: `apiKey`, `baseUrl`, `mode` (`'stdio'`, the CLI's behaviour, or `'hosted'`, the profile used by PageBolt's own hosted endpoint: no file writes, links instead of files, job handles for videos), `userAgent`, `fetch`, `requestContext`.
+
+#### Hosted mode limits
+
+- **One message, at most `policy.maxMessageBytes` bytes** (default 900,000; 98,304 (room for tool discovery including a 256-byte id) to 1,047,552, i.e. 1 MiB minus SSE framing, because the Python MCP SDK client refuses an SSE event over 1,048,576 bytes). The limit is enforced on the transport: every message the server writes (results, errors, progress) is measured as UTF-8 bytes of the JSON the transport sends. A result that is still over it after shaping first loses its `How to fix: ...` guidance item, then becomes a fixed error result (`isError: true`) saying it was withheld; any other oversized response becomes JSON-RPC error `-32603`; an oversized notification is not sent. The request id is never changed.
+- **Request ids: at most 256 bytes** (`JSON.stringify(id)` as UTF-8). Integers and UUIDs always fit. This is an implementation limit of the hosted endpoint (JSON-RPC 2.0 sets none; MCP requires a string or an integer id). A host calls `hostedAdmission(parsedBody)` (`import { hostedAdmission } from 'pagebolt-mcp/server'`) before `transport.handleRequest`: an over-long id gets HTTP 400 with `{ "jsonrpc": "2.0", "error": { "code": -32600, ... }, "id": null }` (the shape the SDK uses for its own admission refusals). If a host skips that step, the server never dispatches such a message (no tool runs, no PageBolt request) and closes the transport.
+- **`record_video` waiting**: job polls start at least `max(poll_after_s, 1)` seconds apart (5 s), measured start to start; a later poll starts only with at least 1 s of the `wait_s` budget left, otherwise the job handle comes back; at most 4 polls per call. So `wait_s` up to 5 is exactly one poll.
+
 ---
 
 ## Pricing
