@@ -66,7 +66,7 @@ export const ROLES = {
   destroy_session: { 1: 'DELETE' },
 };
 
-export const BEHAVIOURS = ['normal', 'http400', 'http500', 'http500-always', 'http401-then-stalled-headers', 'http429', 'http429-retry-after', 'see-other-then-503', 'accepted-no-job-id', 'http503-stalled-body', 'stalled-body', 'slow-body', 'stalled-headers', 'reset', 'redirect'];
+export const BEHAVIOURS = ['normal', 'http400', 'http500', 'http500-always', 'http401-then-stalled-headers', 'http429', 'http429-retry-after', 'see-other-then-503', 'see-other-then-200', 'accepted-no-job-id', 'http503-stalled-body', 'stalled-body', 'slow-body', 'stalled-headers', 'reset', 'redirect'];
 // Behaviours whose target answer has a body (so a trigger "@body" exists).
 export const HAS_BODY = new Set(['normal', 'http400', 'http500', 'http500-always', 'http401-then-stalled-headers', 'http429', 'http429-retry-after', 'accepted-no-job-id', 'http503-stalled-body', 'stalled-body', 'slow-body']);
 export const MODES = ['none', 'cancel@request', 'cancel@body', 'eof@request', 'eof@body'];

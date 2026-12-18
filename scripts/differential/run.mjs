@@ -239,6 +239,10 @@ async function startStub(scn, trigger) {
     }
     // 303 See Other on the target; the GET it leads to answers 503 + Retry-After.
     if (scn.behaviour === 'see-other-then-503' && req.url.startsWith('/see-other/')) behaviour = 'http503-retry-after';
+    // 303 See Other on the target; the GET it leads to answers 200 with a JSON
+    // body that is NOT the answer to the POST (no job id, no data): the POST
+    // itself was never accepted (review round 4, must-fix 2).
+    if (scn.behaviour === 'see-other-then-200' && req.url.startsWith('/see-other-ok/')) behaviour = 'json200-unrelated';
     const phase = isTarget && scn.mode !== 'none' ? scn.mode.split('@')[1] : null;
     if (phase === 'request') await trigger();
     const send = (status, headers, payload, { hook, stall, slowMs } = {}) => {
@@ -265,6 +269,8 @@ async function startStub(scn, trigger) {
       case 'http429-retry-after': return send(429, { 'content-type': 'application/json', 'retry-after': '2' }, Buffer.from(JSON.stringify({ error: 'Rate limit exceeded.', limit: 60 })), { hook: bodyHook });
       case 'http503-retry-after': return send(503, { 'content-type': 'application/json', 'retry-after': '1' }, Buffer.from(JSON.stringify({ error: 'busy' })), {});
       case 'see-other-then-503': res.writeHead(303, { location: `/see-other${req.url}` }); res.end(); return undefined;
+      case 'see-other-then-200': res.writeHead(303, { location: `/see-other-ok${req.url}` }); res.end(); return undefined;
+      case 'json200-unrelated': return send(200, { 'content-type': 'application/json' }, Buffer.from(JSON.stringify({ async: false, status: 'not_supported' })), {});
       case 'accepted-no-job-id': return send(202, { 'content-type': 'application/json' }, Buffer.from(JSON.stringify({ status: 'queued' })), { hook: bodyHook });
       case 'http503-stalled-body': return send(503, { 'content-type': 'application/json' }, Buffer.from(JSON.stringify({ error: 'busy' })), { hook: bodyHook, stall: true });
       case 'stalled-body': return send(normal.status, ctype(normal), asPayload(normal), { hook: bodyHook, stall: true });

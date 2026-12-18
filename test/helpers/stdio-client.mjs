@@ -148,13 +148,14 @@ export function spawnServer({ entry = SERVER_ENTRY, env = {}, cwd } = {}) {
  * Spawn the server (cwd: a scratch dir) against a stub API running `handler`,
  * initialize, run `fn(srv, stub, workDir)`, then clean everything up.
  */
-export async function withStdioServer(handler, fn, { env = {} } = {}) {
+export async function withStdioServer(handler, fn, { env = {}, entry = SERVER_ENTRY } = {}) {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const stub = await startStubApi(handler);
   const work = mkdtempSync(join(tmpdir(), 'pagebolt-stdio-'));
   const srv = spawnServer({
+    entry,
     cwd: work,
     env: { PAGEBOLT_API_KEY: 'pf_test_key', PAGEBOLT_BASE_URL: stub.url, ELEVENLABS_API_KEY: '', ...env },
   });
