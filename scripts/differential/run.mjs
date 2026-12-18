@@ -19,17 +19,22 @@
 // stdin EOF drains (as on base): the in-flight call must finish exactly as
 // with stdin open, so eof@* scenarios are compared like mode none.
 //
-// Then it classifies each scenario: SAME, DOCUMENTED (a difference listed in
-// RULES below) or DIFF, and checks hard invariants on this tree (HEAD) only:
-// never more POSTs than base, no HTTP request and no file after a cancel,
-// no response after a cancel, an answer for the call in flight at stdin EOF,
-// process exit after stdin EOF (promptly when idle, after draining otherwise).
+// Then classify.mjs (pure) decides SAME, DOCUMENTED (one EXACT row of the
+// table in rules.mjs, which states the complete HEAD result), DIFF, INVARIANT
+// (HEAD broke a rule no row waives: its non-GET requests must be a prefix of
+// base's; no request, file or answer after a cancel; an answer for the call in
+// flight at stdin EOF; exit code 0 without a signal after stdin EOF; no
+// response left connected) or INVALID (the scripted trigger never happened on
+// base, so the scenario proved nothing). A first-pass failure is kept even if
+// a re-run passes (the re-runs are reported as evidence only).
 //
 // Options: --quick (ids 1 and '' only), --filter <regex on scenario name>,
-//   --concurrency N (default 10), --sizes-only, --no-sizes,
+//   --concurrency N (default 8), --sizes-only, --no-sizes,
 //   --report <md path> (default .notes/differential-matrix.md),
-//   --json <path> (default .notes/differential-results.json)
-// Exit code 1 when any DIFF or HEAD invariant failure is found.
+//   --json <path> (default .notes/differential-results.json),
+//   --record-fixture <path> (write the full base/HEAD records of every row run,
+//   e.g. for test/fixtures/differential-rows.json)
+// Exit code 1 when any DIFF, INVARIANT or INVALID is found.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -37,6 +42,9 @@ import { mkdtempSync, rmSync, readdirSync, readFileSync, statSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { RULES, BEHAVIOURS, HAS_BODY, MODES } from './rules.mjs';
+import { classify, classifySize, reqKey } from './classify.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -55,6 +63,7 @@ const CONCURRENCY = Number(opt('--concurrency', 8));
 const REPORT = resolve(ROOT, opt('--report', '.notes/differential-matrix.md'));
 const JSON_OUT = resolve(ROOT, opt('--json', '.notes/differential-results.json'));
 const SIZES_ONLY = flag('--sizes-only');
+const FIXTURE_OUT = opt('--record-fixture', null) ? resolve(opt('--record-fixture')) : null;
 const NO_SIZES = flag('--no-sizes');
 
 const IMPLS = {
@@ -79,7 +88,21 @@ function checkBase() {
     console.error(`base SDK is ${version}, expected 1.26.0`);
     process.exit(2);
   }
+  // The base must BE 31fb519: its commit and the exact bytes of its server.
+  let commit = '';
+  try { commit = execFileSync('git', ['-C', BASE_DIR, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a git checkout */ }
+  if (commit !== BASE_COMMIT) {
+    console.error(`base checkout is at ${commit || '(no git commit)'}, expected ${BASE_COMMIT}`);
+    process.exit(2);
+  }
+  const srcHash = createHash('sha256').update(readFileSync(IMPLS.base)).digest('hex');
+  if (srcHash !== BASE_SRC_SHA256) {
+    console.error(`base src/index.mjs sha256 ${srcHash}, expected ${BASE_SRC_SHA256} (git show 31fb519:src/index.mjs)`);
+    process.exit(2);
+  }
 }
+const BASE_COMMIT = '31fb519ba1e2d6a7186bdb4f1e30d4498e94bc72';
+const BASE_SRC_SHA256 = 'eefc53e4961213dc1f4dccab8e45a0455a72796827826b70d43962166b2f4325';
 
 // ── canned PageBolt API ──────────────────────────────────────────────────
 const sha = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 16);
@@ -96,7 +119,7 @@ function normalResponse(method, path, body, stubUrl) {
     case 'POST /api/v1/screenshot': return ok({ data: PNG, size_bytes: 7, duration_ms: 5 });
     case 'POST /api/v1/pdf': return ok({ data: PDF, size_bytes: 13, duration_ms: 5 });
     case 'POST /api/v1/og-image': return ok({ data: PNG, size_bytes: body.length, duration_ms: 5 });
-    case 'POST /api/v1/sequence': return ok({ outputs: [{ type: 'screenshot', name: 's', data: PNG, format: 'png', size_bytes: 7, step_index: 1 }], steps_completed: 2, total_steps: 2, total_duration_ms: 5, usage: { outputs_charged: 1, remaining: 99 } });
+    case 'POST /api/v1/sequence': return ok({ outputs: [{ type: 'screenshot', name: 's', data: PNG, content_type: 'image/png', format: 'png', size_bytes: 7, step_index: 1 }], step_results: [{ step_index: 0, action: 'navigate', status: 'ok' }, { step_index: 1, action: 'screenshot', status: 'ok' }], steps_completed: 2, total_steps: 2, total_duration_ms: 5, usage: { outputs_charged: 1, remaining: 99 } });
     case 'POST /api/v1/video':
       return json.async === true
         ? ok({ job_id: 'job_d', status: 'queued', status_url: '/api/v1/jobs/job_d' }, 202)
@@ -147,11 +170,9 @@ const TOOLS = [
   { tool: 'list_sessions', args: {} },
   { tool: 'destroy_session', args: { session_id: 'ses_1' } },
 ];
-// What the stub does with the TARGET request (all other requests: normal).
-const BEHAVIOURS = ['normal', 'http400', 'http500', 'http500-always', 'http401-then-stalled-headers', 'http429', 'http429-retry-after', 'see-other-then-503', 'accepted-no-job-id', 'http503-stalled-body', 'stalled-body', 'slow-body', 'stalled-headers', 'reset', 'redirect'];
-const HAS_BODY = new Set(['normal', 'http400', 'http500', 'http500-always', 'http401-then-stalled-headers', 'http429', 'http429-retry-after', 'accepted-no-job-id', 'http503-stalled-body', 'stalled-body', 'slow-body']);
-// none | cancel/eof when the target request arrives (@request) | after its headers (@body)
-const MODES = ['none', 'cancel@request', 'cancel@body', 'eof@request', 'eof@body'];
+// What the stub does with the TARGET request (all other requests: normal):
+// BEHAVIOURS in rules.mjs. Modes: none | cancel/eof when the target request
+// arrives (@request) | after its headers (@body), @body only where HAS_BODY.
 const LONG_ID = 'L'.repeat(512);
 const IDS = QUICK ? [1, ''] : [0, '', 1, LONG_ID];
 const idLabel = (id) => (id === LONG_ID ? 'long' : JSON.stringify(id));
@@ -166,7 +187,7 @@ function buildMatrix() {
           for (const id of IDS) {
             const name = `${t.tool}${t.variant ? `[${t.variant}]` : ''} req#${target} ${behaviour} ${mode} id=${idLabel(id)}`;
             if (FILTER && !FILTER.test(name)) continue;
-            out.push({ name, tool: t.tool, args: t.args, target, behaviour, mode, id });
+            out.push({ name, tool: t.tool, variant: t.variant || null, args: t.args, target, behaviour, mode, id });
           }
         }
       }
@@ -287,6 +308,7 @@ function spawnImpl(entry, stubUrl, cwd) {
   let buf = '';
   let stderr = '';
   let exitedAt = null;
+  let exit = null;
   child.stderr.on('data', (d) => { if (stderr.length < 4000) stderr += d; });
   child.stdout.on('data', (d) => {
     buf += d;
@@ -303,7 +325,7 @@ function spawnImpl(entry, stubUrl, cwd) {
     }
   });
   child.stdin.on('error', () => {});
-  const exited = new Promise((r) => child.on('exit', () => { exitedAt = Date.now(); r(); }));
+  const exited = new Promise((r) => child.on('exit', (code, signal) => { exitedAt = Date.now(); exit = { code, signal }; r(); }));
   const send = (obj) => { child.stdin.write((typeof obj === 'string' ? obj : JSON.stringify(obj)) + '\n'); };
   const waitFor = (pred, ms) => new Promise((resolve) => {
     const found = messages.find(pred);
@@ -316,6 +338,7 @@ function spawnImpl(entry, stubUrl, cwd) {
   return {
     child, messages, send, waitFor, isResponse, exited,
     exitedAt: () => exitedAt,
+    exit: () => exit,
     stderr: () => stderr,
     async init() {
       send({ jsonrpc: '2.0', id: '__init', method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'diff', version: '0' } } });
@@ -333,7 +356,7 @@ function spawnImpl(entry, stubUrl, cwd) {
   };
 }
 
-const LIMIT_MS = 8000; // real; > HEAD's longest legitimate wait (600 s virtual)
+const LIMIT_MS = 8000; // real; > the longest legitimate wait (undici's 300 s body timeout = 3 s real)
 const SETTLE_MS = 800; // real, after a cancel/EOF (80 s virtual)
 const EXIT_WAIT_MS = 1500; // real
 
@@ -364,7 +387,7 @@ async function runImpl(implName, scn) {
   };
   const stub = await startStub(scn, trigger);
   const srv = spawnImpl(IMPLS[implName], stub.url, cwd);
-  const rec = { requests: [], outcome: { kind: 'none' }, files: [], afterTrigger: { requests: 0, files: [], messages: 0 }, exitMs: null, notes: [] };
+  const rec = { requests: [], outcome: { kind: 'none' }, files: [], triggeredAt: null, exit: null, exitMs: null, notes: [], messagesAfterTrigger: 0 };
   try {
     await srv.init();
     srv.send({ jsonrpc: '2.0', id: scn.id, method: 'tools/call', params: { name: scn.tool, arguments: scn.args } });
@@ -393,7 +416,7 @@ async function runImpl(implName, scn) {
           release();
           await sleepReal(SETTLE_MS);
           response = srv.messages.find(srv.isResponse(scn.id)) || null;
-          rec.afterTrigger.messages = srv.messages.slice(seenBefore).length;
+          rec.messagesAfterTrigger = srv.messages.slice(seenBefore).length;
           rec.exitMs = await srv.eofAndWaitExit(EXIT_WAIT_MS);
         } else {
           // stdin EOF drains: the call in flight finishes (bounded by its own
@@ -407,7 +430,7 @@ async function runImpl(implName, scn) {
           rec.exitMs = srv.exitedAt() ? srv.exitedAt() - at : null;
           await sleepReal(100);
           response = srv.messages.find(srv.isResponse(scn.id)) || null;
-          rec.afterTrigger.messages = srv.messages.slice(seenBefore).length;
+          rec.messagesAfterTrigger = srv.messages.slice(seenBefore).length;
         }
       }
     }
@@ -419,14 +442,12 @@ async function runImpl(implName, scn) {
     rec.answeredBeforeTrigger = !!(response && rec.releasedAt && response.__at <= rec.releasedAt);
     rec.requests = stub.requests.map((r) => ({ method: r.method, path: r.path.replace(stub.url, ''), hash: r.hash, t: r.t, at: r.at }));
     rec.files = listFiles(cwd);
-    if (triggeredAt != null) {
-      rec.afterTrigger.requests = stub.requests.filter((r) => r.at > triggeredAt + 15).length;
-      rec.afterTrigger.files = rec.files.filter((f) => f.mtime >= triggeredAt).map((f) => f.name);
-    }
+    rec.triggeredAt = triggeredAt;
   } catch (err) {
     rec.notes.push(`harness error: ${err.message}`);
   } finally {
     release();
+    rec.exit = srv.exit(); // before kill(): only an exit of its own counts
     await srv.kill();
     await stub.close();
     rec.stderr = srv.stderr().slice(0, 500);
@@ -435,152 +456,55 @@ async function runImpl(implName, scn) {
   return rec;
 }
 
-// ── classification ───────────────────────────────────────────────────────
-const RULES = {
-  GUIDANCE: 'HEAD appends one "How to fix:" item to PageBolt HTTP 401/402/403/429/500-599 errors (content[0] unchanged).',
-  CANCEL: 'HEAD honours notifications/cancelled for every request id (incl. 0 and ""): it stops at once (no further HTTP request, no file); base ignores the cancel and keeps working. HEAD requests are a prefix of base requests.',
-  BODY_DEADLINE: 'MCP-DIST-6: HEAD applies the 120 s request deadline to response bodies of GETs and error answers (and 600 s to the body of an accepted 2xx POST); base waits for the body (or for undici\'s own body timeout). HEAD requests are a prefix of base requests and HEAD never resubmits an accepted POST.',
-  ACCEPTED_NO_RESUBMIT: 'Billing safety: after PageBolt accepted the async video enqueue (2xx) and its response body then failed (base: undici\'s 300 s body timeout) or carried no job id, base fell back to a synchronous render: a second POST and a second billable video. HEAD never resubmits an accepted request: one POST and a clear isError result naming the 2xx and that nothing was resent. HEAD requests are a prefix of base requests with fewer POSTs.',
-  DOWNLOAD_IDLE: 'The hosted-video download (record_video async + saveTo) gives up when no bytes arrive for the request timeout (120 s): HEAD returns the hosted URLs with the "could not be downloaded" note and writes no file; base waited for undici\'s 300 s inactivity timeout. Same requests.',
-  OVERSIZE: 'HEAD answers a stdio message above its 31 MiB limit with JSON-RPC -32600 (request id, or null when unrecoverable) and sends nothing to the API; base has no limit.',
-};
-
-const reqKey = (r) => `${r.method} ${r.path} ${r.hash}`;
-const isGuidance = (it) => it && it.type === 'text' && typeof it.text === 'string' && it.text.startsWith('How to fix: ');
-const GUIDED = /PageBolt API error \((401|402|403|429|5\d\d)\): /;
-
-function classify(scn, b, h) {
-  const out = { status: 'SAME', rules: [], why: [], invariants: [] };
-  const bReq = b.requests.map(reqKey);
-  const hReq = h.requests.map(reqKey);
-  const sameReq = JSON.stringify(bReq) === JSON.stringify(hReq);
-  const prefix = hReq.length <= bReq.length && hReq.every((k, i) => k === bReq[i]);
-  const bOut = JSON.stringify(b.outcome);
-  const hOut = JSON.stringify(h.outcome);
-  const filesKey = (r) => JSON.stringify(r.files.map((f) => [f.name, f.hash]));
-
-  // HEAD invariants (independent of base)
-  const posts = (r) => r.requests.filter((q) => q.method === 'POST').length;
-  if (posts(h) > posts(b)) out.invariants.push(`HEAD sent ${posts(h)} POSTs, base ${posts(b)}`);
-  const eof = scn.mode.startsWith('eof');
-  if (scn.mode.startsWith('cancel') && !h.notes.includes('trigger point never reached')) {
-    if (h.afterTrigger.requests) out.invariants.push(`HEAD sent ${h.afterTrigger.requests} HTTP request(s) after the ${scn.mode.split('@')[0]}`);
-    if (h.afterTrigger.files.length) out.invariants.push(`HEAD wrote ${h.afterTrigger.files.join(',')} after the ${scn.mode.split('@')[0]}`);
-    if (h.outcome.kind !== 'none' && !h.answeredBeforeTrigger) out.invariants.push(`HEAD answered after the ${scn.mode.split('@')[0]}`);
-  }
-  if (eof && h.outcome.kind === 'none') out.invariants.push('HEAD did not answer the call in flight at stdin EOF');
-  if (h.exitMs == null) out.invariants.push(eof ? `HEAD did not exit within ${LIMIT_MS / 1000} s of stdin EOF (drain)` : 'HEAD did not exit within 1.5 s of stdin EOF');
-  if (h.openAfterAnswer && h.openAfterAnswer.length) out.invariants.push(`HEAD left ${h.openAfterAnswer.length} response(s) connected after answering: ${h.openAfterAnswer.join(', ')}`);
-  if (h.notes.some((n) => n.startsWith('harness error'))) out.invariants.push(h.notes.join('; '));
-
-  const sameAll = sameReq && bOut === hOut && filesKey(b) === filesKey(h);
-  if (sameAll) return finish(out);
-
-  // documented differences
-  if (scn.mode.startsWith('cancel') && prefix && h.outcome.kind === 'none') {
-    out.rules.push('CANCEL');
-    return finish(out, 'DOCUMENTED');
-  }
-  // stdin EOF drains, so eof@* scenarios get exactly the rules of mode none.
-  const noneLike = scn.mode === 'none' || eof;
-  if (noneLike && sameReq && filesKey(b) === filesKey(h) && b.outcome.kind === 'result' && h.outcome.kind === 'result') {
-    const bc = b.outcome.content || [];
-    const hc = h.outcome.content || [];
-    if (b.outcome.isError && h.outcome.isError && hc.length === bc.length + 1 && isGuidance(hc[hc.length - 1])
-      && JSON.stringify(hc.slice(0, bc.length)) === JSON.stringify(bc) && GUIDED.test(String(bc[0] && bc[0].text))) {
-      out.rules.push('GUIDANCE');
-      return finish(out, 'DOCUMENTED');
-    }
-  }
-  if (noneLike && prefix && posts(h) < posts(b) && h.outcome.kind === 'result' && h.outcome.isError
-    && /accepted the request \(HTTP 2\d\d\)[\s\S]*not resent/.test(JSON.stringify(h.outcome.content))) {
-    out.rules.push('ACCEPTED_NO_RESUBMIT');
-    return finish(out, 'DOCUMENTED');
-  }
-  if (noneLike && scn.name.startsWith('record_video[async+download] req#3') && sameReq && !h.files.length
-    && h.outcome.kind === 'result' && !h.outcome.isError && /could not be downloaded/.test(JSON.stringify(h.outcome.content))) {
-    out.rules.push('DOWNLOAD_IDLE');
-    return finish(out, 'DOCUMENTED');
-  }
-  if (noneLike && ['stalled-body', 'slow-body', 'http503-stalled-body'].includes(scn.behaviour) && prefix
-    && h.outcome.kind === 'result' && h.outcome.isError
-    && /request timed out after|response body did not arrive/.test(JSON.stringify(h.outcome.content))) {
-    out.rules.push('BODY_DEADLINE');
-    return finish(out, 'DOCUMENTED');
-  }
-  if (!sameReq) out.why.push(`requests: base [${bReq.map(shortReq).join(' | ')}] head [${hReq.map(shortReq).join(' | ')}]`);
-  if (bOut !== hOut) out.why.push(`outcome: base ${bOut.slice(0, 300)} head ${hOut.slice(0, 300)}`);
-  if (filesKey(b) !== filesKey(h)) out.why.push(`files: base ${filesKey(b)} head ${filesKey(h)}`);
-  return finish(out, 'DIFF');
-}
-const shortReq = (k) => k.split(' ').slice(0, 2).join(' ');
-function finish(out, status) {
-  if (status) out.status = status;
-  if (out.invariants.length) out.status = out.status === 'DIFF' ? 'DIFF+INVARIANT' : 'INVARIANT';
-  return out;
-}
-
 // ── message-size scenarios (sequential: large buffers) ───────────────────
+// No size limit on either side any more: every row must be SAME.
 const MiB = 1024 * 1024;
 function escapeAll(s) {
-  let o = '';
-  for (let i = 0; i < s.length; i++) o += `\\u${s.charCodeAt(i).toString(16).padStart(4, '0')}`;
-  return o;
+  const parts = new Array(s.length);
+  for (let i = 0; i < s.length; i++) parts[i] = `\\u${s.charCodeAt(i).toString(16).padStart(4, '0')}`;
+  return parts.join('');
 }
-function ogLine({ id, html, escapeHtml = false, idKey = '"id"', idRaw }) {
+function ogLine({ id, html, escapeHtml = false, meta = null }) {
   const h = escapeHtml ? `"${escapeAll(html)}"` : JSON.stringify(html);
-  const idPart = idRaw !== undefined ? idRaw : JSON.stringify(id);
-  return `{"jsonrpc":"2.0","method":"tools/call","params":{"name":"create_og_image","arguments":{"html":${h}}},${idKey}:${idPart}}`;
+  const m = meta == null ? '' : `,"_meta":{"pad":${JSON.stringify(meta)}}`;
+  return `{"jsonrpc":"2.0","method":"tools/call","params":{"name":"create_og_image"${m},"arguments":{"html":${h}}},"id":${JSON.stringify(id)}}`;
 }
 const SIZES = [
   { name: 'size 1 KB', line: () => ogLine({ id: 51, html: 'a'.repeat(1000) }), id: 51 },
   { name: 'size 9.9 MiB', line: () => ogLine({ id: 52, html: 'a'.repeat(Math.floor(9.9 * MiB) - 200) }), id: 52 },
   { name: 'size 18.9 MiB (3.1 MB body, every char \\u-escaped)', line: () => ogLine({ id: 53, html: 'a'.repeat(3_145_700), escapeHtml: true }), id: 53 },
   { name: 'size 30.9 MiB (5 MiB body, every char \\u-escaped)', line: () => ogLine({ id: 54, html: 'a'.repeat(5 * MiB - 40), escapeHtml: true }), id: 54 },
-  { name: 'size over limit (32 MiB), id 55', line: () => ogLine({ id: 55, html: 'a'.repeat(32 * MiB) }), id: 55, over: true },
-  { name: 'size over limit, 512-char string id last', line: () => ogLine({ id: LONG_ID, html: 'a'.repeat(32 * MiB) }), id: LONG_ID, over: true },
-  { name: 'size over limit, escaped "id" key', line: () => ogLine({ id: 57, html: 'a'.repeat(32 * MiB), idKey: '"\\u0069d"' }), id: 57, over: true },
-  { name: 'size over limit, id unrecoverable (object)', line: () => ogLine({ html: 'a'.repeat(32 * MiB), idRaw: '{"x":1}' }), id: null, over: true },
+  { name: 'size 32.6 MB (5 MiB body \\u-escaped + _meta; reviewer round 3)', line: () => ogLine({ id: 55, html: 'a'.repeat(5 * MiB - 64), escapeHtml: true, meta: 'm'.repeat(1_100_000) }), id: 55 },
+  { name: 'size 33 MB export_sequence save:false (\\u-escaped note; no HTTP request)', line: () => `{"jsonrpc":"2.0","id":56,"method":"tools/call","params":{"name":"export_sequence","arguments":{"name":"S","save":false,"steps":[{"action":"navigate","url":"https://example.com","note":"${escapeAll('n'.repeat(5_500_000))}"}]}}}`, id: 56 },
+  { name: 'size 64 MiB', line: () => ogLine({ id: LONG_ID, html: 'a'.repeat(64 * MiB) }), id: LONG_ID },
 ];
 
 async function runSize(implName, sc) {
   const cwd = mkdtempSync(join(tmpdir(), `pb-diff-${implName}-`));
   const stub = await startStub({ target: 0, behaviour: 'normal', mode: 'none' }, async () => {});
   const srv = spawnImpl(IMPLS[implName], stub.url, cwd);
-  const rec = { requests: [], outcome: { kind: 'none' }, ping: false, exitMs: null, notes: [] };
+  const rec = { requests: [], outcome: { kind: 'none' }, ping: false, exit: null, exitMs: null, notes: [] };
   try {
     await srv.init();
     srv.send(sc.line());
-    const r = await srv.waitFor((m) => (sc.id === null ? (m.id === null && 'error' in m) : srv.isResponse(sc.id)(m)), 30_000);
-    rec.outcome = normaliseOutcome(r, cwd, stub.url);
+    const r = await srv.waitFor(srv.isResponse(sc.id), 240_000);
+    // Compared by digest: an export_sequence answer echoes megabytes.
+    const o = normaliseOutcome(r, cwd, stub.url);
+    rec.outcome = { kind: o.kind, isError: o.isError, code: o.code, digest: sha(Buffer.from(JSON.stringify(o))), head: JSON.stringify(o).slice(0, 160) };
     srv.send({ jsonrpc: '2.0', id: 'ping', method: 'ping' });
-    rec.ping = !!(await srv.waitFor(srv.isResponse('ping'), 5000));
+    rec.ping = !!(await srv.waitFor(srv.isResponse('ping'), 30_000));
     rec.requests = stub.requests.map((q) => ({ method: q.method, path: q.path, hash: q.hash, bytes: q.bytes }));
     rec.exitMs = await srv.eofAndWaitExit(EXIT_WAIT_MS);
   } catch (err) {
     rec.notes.push(`harness error: ${err.message}`);
   } finally {
+    rec.exit = srv.exit();
     await srv.kill();
     await stub.close();
     rec.stderr = srv.stderr().slice(0, 300);
     rmSync(cwd, { recursive: true, force: true });
   }
   return rec;
-}
-
-function classifySize(sc, b, h) {
-  const out = { status: 'SAME', rules: [], why: [], invariants: [] };
-  if (!h.ping) out.invariants.push('HEAD stopped answering ping');
-  if (h.exitMs == null) out.invariants.push('HEAD did not exit after stdin EOF');
-  if (h.outcome.kind === 'none') out.invariants.push('HEAD sent no response (silence)');
-  const same = JSON.stringify(b.requests.map(reqKey)) === JSON.stringify(h.requests.map(reqKey)) && JSON.stringify(b.outcome) === JSON.stringify(h.outcome);
-  if (same) return finish(out);
-  if (sc.over && h.requests.length === 0 && h.outcome.kind === 'error' && h.outcome.code === -32600) {
-    out.rules.push('OVERSIZE');
-    return finish(out, 'DOCUMENTED');
-  }
-  out.why.push(`base ${JSON.stringify(b.outcome).slice(0, 200)} (${b.requests.length} req); head ${JSON.stringify(h.outcome).slice(0, 200)} (${h.requests.length} req)`);
-  return finish(out, 'DIFF');
 }
 
 // ── runner ───────────────────────────────────────────────────────────────
@@ -599,24 +523,33 @@ async function pool(items, n, fn) {
   return results;
 }
 
-function mdReport(rows, sizeRows, started, flaky = 0) {
+const isBad = (r) => r.c.status !== 'SAME' && r.c.status !== 'DOCUMENTED';
+
+function mdReport(rows, sizeRows, started) {
   const all = [...rows, ...sizeRows];
   const count = (pred) => all.filter(pred).length;
   const lines = [];
   lines.push('# Differential matrix: base 31fb519 (SDK 1.26.0) vs HEAD over real stdio');
   lines.push('');
-  lines.push(`Generated by \`npm run test:differential\` (scripts/differential/run.mjs) at HEAD ${process.env.PAGEBOLT_DIFF_HEAD || ''}; ${new Date(started).toISOString()}; ${((Date.now() - started) / 1000).toFixed(0)} s; timers x${K} in both servers.`);
+  lines.push(`Generated by \`npm run test:differential\` (scripts/differential/run.mjs) at HEAD ${process.env.PAGEBOLT_DIFF_HEAD || ''}; ${new Date(started).toISOString()}; ${((Date.now() - started) / 1000).toFixed(0)} s; timers x${K} in both servers. Base verified: commit ${BASE_COMMIT}, src/index.mjs sha256 ${BASE_SRC_SHA256.slice(0, 16)}..., SDK 1.26.0.`);
   lines.push('');
-  lines.push(`Scenarios: **${all.length}** (${rows.length} tool-call scenarios + ${sizeRows.length} message-size scenarios). SAME **${count((r) => r.c.status === 'SAME')}**, DOCUMENTED **${count((r) => r.c.status === 'DOCUMENTED')}**, DIFF **${count((r) => r.c.status.startsWith('DIFF'))}**, HEAD invariant failures **${count((r) => r.c.invariants.length > 0)}**. Findings are re-run twice at low concurrency and count only if every re-run reproduces them; ${flaky} first-pass findings did not reproduce (timing under load) and are classified by their re-run.`);
+  lines.push(`Scenarios: **${all.length}** (${rows.length} tool-call scenarios + ${sizeRows.length} message-size scenarios). SAME **${count((r) => r.c.status === 'SAME')}**, DOCUMENTED **${count((r) => r.c.status === 'DOCUMENTED')}**, DIFF **${count((r) => r.c.status.startsWith('DIFF'))}**, INVARIANT **${count((r) => r.c.status === 'INVARIANT' || r.c.status === 'DIFF+INVARIANT')}**, INVALID **${count((r) => r.c.status === 'INVALID')}**. Every first-pass failure counts, even when a re-run passes (re-runs are listed as evidence).`);
   lines.push('');
   lines.push('Dimensions: 21 tool variants (record_video async / sync / async+download) x target request (1st; for record_video async also the poll and the download) x behaviour {' + BEHAVIOURS.join(', ') + '} x mode {' + MODES.join(', ') + '} (@body only where the answer has a body) x request id {' + IDS.map(idLabel).join(', ') + '}; plus message sizes.');
   lines.push('');
-  lines.push('## Documented differences');
+  lines.push('## Documented differences (exact rows: scripts/differential/rules.mjs)');
   for (const [k, v] of Object.entries(RULES)) lines.push(`- **${k}** (${count((r) => r.c.rules.includes(k))} scenarios): ${v}`);
-  lines.push('- stdin EOF (eof@request, eof@body): no rule of its own. HEAD drains like base: the call in flight finishes and is answered, its file is written, then the process exits; each eof scenario is compared with base exactly like mode none (same requests, answer and files; only the rules above apply).');
+  lines.push('- stdin EOF (eof@request, eof@body): no rule of its own. HEAD drains like base; the table lists eof modes only where it lists mode none.');
   lines.push('- Not compared: request headers (User-Agent is `pagebolt-mcp/<version>` on HEAD), `structuredContent` (HEAD only), progress notifications (no progressToken is sent).');
   lines.push('');
-  lines.push('## By behaviour x mode (SAME / DOCUMENTED / DIFF / invariant failures)');
+  lines.push('## Base success -> HEAD error');
+  lines.push('');
+  const flips = rows.filter((r) => r.b.outcome.kind === 'result' && !r.b.outcome.isError && (r.h.outcome.kind !== 'result' || r.h.outcome.isError));
+  const byRule = {};
+  for (const r of flips) { const k = r.c.rules.join(',') || r.c.status; byRule[k] = (byRule[k] || 0) + 1; }
+  lines.push(Object.keys(byRule).length ? Object.entries(byRule).map(([k, n]) => `- ${k}: ${n}`).join('\n') : 'None.');
+  lines.push('');
+  lines.push('## By behaviour x mode (SAME / DOCUMENTED / DIFF / INVARIANT / INVALID)');
   lines.push('');
   lines.push(`| behaviour | ${MODES.join(' | ')} |`);
   lines.push(`|---|${MODES.map(() => '---').join('|')}|`);
@@ -625,7 +558,7 @@ function mdReport(rows, sizeRows, started, flaky = 0) {
       const rs = rows.filter((r) => r.s.behaviour === b && r.s.mode === m);
       if (!rs.length) return '-';
       const n = (p) => rs.filter(p).length;
-      return `${n((r) => r.c.status === 'SAME')}/${n((r) => r.c.status === 'DOCUMENTED')}/${n((r) => r.c.status.startsWith('DIFF'))}/${n((r) => r.c.invariants.length > 0)}`;
+      return `${n((r) => r.c.status === 'SAME')}/${n((r) => r.c.status === 'DOCUMENTED')}/${n((r) => r.c.status === 'DIFF')}/${n((r) => r.c.status.includes('INVARIANT'))}/${n((r) => r.c.status === 'INVALID')}`;
     });
     lines.push(`| ${b} | ${cells.join(' | ')} |`);
   }
@@ -635,20 +568,20 @@ function mdReport(rows, sizeRows, started, flaky = 0) {
   lines.push('| scenario | status | base | HEAD |');
   lines.push('|---|---|---|---|');
   for (const r of sizeRows) {
-    const show = (x) => `${x.outcome.kind}${x.outcome.code ? ` ${x.outcome.code}` : ''}${x.outcome.isError ? ' (isError)' : ''}, ${x.requests.length} req${x.requests[0] ? ` (${x.requests[0].bytes} B)` : ''}, ping ${x.ping ? 'ok' : 'NO'}`;
-    lines.push(`| ${r.s.name} | ${r.c.status}${r.c.rules.length ? ` (${r.c.rules.join(',')})` : ''} | ${show(r.b)} | ${show(r.h)} |`);
+    const show = (x) => `${x.outcome.kind}${x.outcome.code ? ` ${x.outcome.code}` : ''}${x.outcome.isError ? ' (isError)' : ''} ${x.outcome.digest || ''}, ${x.requests.length} req${x.requests[0] ? ` (${x.requests[0].bytes} B)` : ''}, ping ${x.ping ? 'ok' : 'NO'}`;
+    lines.push(`| ${r.s.name} | ${r.c.status} | ${show(r.b)} | ${show(r.h)} |`);
   }
   lines.push('');
   lines.push('## POST counts for the retry / redirect / acceptance cases (mode none, first id)');
   lines.push('');
-  lines.push('Requested by the PR #11 review. Base behaviour is recorded as-is; HEAD must never send more POSTs than base.');
+  lines.push('Base behaviour is recorded as-is; HEAD\'s non-GET requests must be a prefix of base\'s.');
   lines.push('');
   lines.push('| scenario | base POSTs | HEAD POSTs | base requests | base outcome | HEAD outcome |');
   lines.push('|---|---|---|---|---|---|');
   const firstId = IDS[0];
   const focus = rows.filter((r) => r.s.mode === 'none' && r.s.id === firstId && (
     r.s.behaviour === 'see-other-then-503'
-    || (r.s.tool === 'record_video' && r.s.target === 1 && /^(http429|http429-retry-after|accepted-no-job-id)$/.test(r.s.behaviour))
+    || (r.s.tool === 'record_video' && r.s.target === 1 && /^(http429|http429-retry-after|accepted-no-job-id|stalled-body|slow-body|http500-always)$/.test(r.s.behaviour))
     || r.s.behaviour === 'http503-stalled-body'
     || (r.s.name.startsWith('record_video[async+download] req#3') && /^(stalled-body|slow-body|stalled-headers|http503-stalled-body)$/.test(r.s.behaviour))));
   const posts = (x) => x.requests.filter((q) => q.method === 'POST').length;
@@ -656,17 +589,20 @@ function mdReport(rows, sizeRows, started, flaky = 0) {
   for (const r of focus) {
     lines.push(`| ${r.s.name} | ${posts(r.b)} | ${posts(r.h)}${posts(r.h) > posts(r.b) ? ' **MORE**' : ''} | ${r.b.requests.map((q) => `${q.method} ${q.path}`).join(', ').slice(0, 160)} | ${brief(r.b.outcome).replace(/\|/g, '/')} | ${brief(r.h.outcome).replace(/\|/g, '/')} |`);
   }
-  const bad = all.filter((r) => r.c.status !== 'SAME' && r.c.status !== 'DOCUMENTED');
+  const bad = all.filter(isBad);
   lines.push('');
-  lines.push(`## Undocumented differences and invariant failures (${bad.length})`);
+  lines.push(`## Undocumented differences, invariant failures and invalid scenarios (${bad.length})`);
   lines.push('');
   if (!bad.length) lines.push('None.');
   for (const r of bad.slice(0, 300)) {
-    lines.push(`- \`${r.s.name}\` **${r.c.status}**: ${[...r.c.invariants, ...r.c.why].join(' ; ').replace(/\n/g, ' ').slice(0, 700)}`);
+    const reruns = r.reruns ? ` (re-runs: ${r.reruns.join(', ')})` : '';
+    lines.push(`- \`${r.s.name}\` **${r.c.status}**${reruns}: ${[...r.c.invariants, ...r.c.why].join(' ; ').replace(/\n/g, ' ').slice(0, 700)}`);
   }
   if (bad.length > 300) lines.push(`- ... ${bad.length - 300} more in ${JSON_OUT}`);
   return lines.join('\n') + '\n';
 }
+
+const slim = (x) => ({ requests: x.requests.map(reqKey), outcome: x.outcome, files: (x.files || []).map((f) => `${f.name} ${f.hash}`), exit: x.exit, exitMs: x.exitMs, notes: x.notes, ...(x.stderr ? { stderr: x.stderr } : {}) });
 
 async function main() {
   checkBase();
@@ -675,22 +611,18 @@ async function main() {
   console.error(`differential: ${matrix.length} tool-call scenarios, concurrency ${CONCURRENCY}, base ${BASE_DIR}, head ${IMPLS.head}`);
   const runPair = async (s) => {
     const [b, h] = await Promise.all([runImpl('base', s), runImpl('head', s)]);
-    return { s, b, h, c: classify(s, b, h) };
+    return { s, b, h, c: classify(s, b, h, { limitMs: LIMIT_MS }) };
   };
   const rows = await pool(matrix, CONCURRENCY, runPair);
-  // Confirmation: timing-sensitive scenarios can misfire under CPU load (timers
-  // run x100). Re-run every DIFF/INVARIANT row at low concurrency, twice; a row
-  // counts as a finding only if every re-run reproduces it.
-  const isBad = (r) => r.c.status !== 'SAME' && r.c.status !== 'DOCUMENTED';
-  let flaky = 0;
-  for (let round = 0; round < 2; round++) {
-    const idx = rows.map((r, i) => (isBad(r) && !r.confirmed ? i : -1)).filter((i) => i !== -1);
-    if (!idx.length) break;
-    console.error(`confirming ${idx.length} findings (round ${round + 1})`);
-    const again = await pool(idx.map((i) => rows[i].s), Math.min(4, CONCURRENCY), runPair);
-    idx.forEach((i, k) => {
-      if (isBad(again[k])) { if (round === 1) rows[i].confirmed = true; rows[i] = { ...again[k], confirmed: rows[i].confirmed }; } else { flaky++; rows[i] = { ...again[k], flaky: true }; }
-    });
+  // Evidence only: every failing row is re-run twice at low concurrency and
+  // the re-run statuses are reported, but the FIRST failure stands.
+  const idx = rows.map((r, i) => (isBad(r) ? i : -1)).filter((i) => i !== -1);
+  if (idx.length) {
+    console.error(`re-running ${idx.length} failing rows twice (evidence; the first failure is kept)`);
+    for (let round = 0; round < 2; round++) {
+      const again = await pool(idx.map((i) => rows[i].s), Math.min(4, CONCURRENCY), runPair);
+      idx.forEach((i, k) => { (rows[i].reruns = rows[i].reruns || []).push(again[k].c.status); });
+    }
   }
   const sizeRows = [];
   if (!NO_SIZES) {
@@ -698,15 +630,17 @@ async function main() {
       process.stderr.write(`  ${sc.name}\n`);
       const b = await runSize('base', sc);
       const h = await runSize('head', sc);
-      sizeRows.push({ s: { name: sc.name }, b, h, c: classifySize(sc, b, h) });
+      sizeRows.push({ s: { name: sc.name }, b, h, c: classifySize(b, h) });
     }
   }
   mkdirSync(dirname(REPORT), { recursive: true });
-  writeFileSync(REPORT, mdReport(rows, sizeRows, started, flaky));
-  writeFileSync(JSON_OUT, JSON.stringify([...rows, ...sizeRows].map((r) => ({ name: r.s.name, status: r.c.status, rules: r.c.rules, invariants: r.c.invariants, why: r.c.why, base: { requests: r.b.requests.map(reqKey), outcome: r.b.outcome, exitMs: r.b.exitMs, notes: r.b.notes }, head: { requests: r.h.requests.map(reqKey), outcome: r.h.outcome, exitMs: r.h.exitMs, notes: r.h.notes, stderr: r.h.stderr } })), null, 1));
+  writeFileSync(REPORT, mdReport(rows, sizeRows, started));
+  writeFileSync(JSON_OUT, JSON.stringify([...rows, ...sizeRows].map((r) => ({ name: r.s.name, status: r.c.status, rules: r.c.rules, invariants: r.c.invariants, why: r.c.why, reruns: r.reruns, base: slim(r.b), head: slim(r.h) })), null, 1));
+  if (FIXTURE_OUT) writeFileSync(FIXTURE_OUT, JSON.stringify(rows.map((r) => ({ s: r.s, b: r.b, h: r.h, status: r.c.status, rules: r.c.rules })), null, 1) + '\n');
   const all = [...rows, ...sizeRows];
-  const bad = all.filter((r) => r.c.status !== 'SAME' && r.c.status !== 'DOCUMENTED');
-  const summary = `differential: ${all.length} scenarios; SAME ${all.filter((r) => r.c.status === 'SAME').length}, DOCUMENTED ${all.filter((r) => r.c.status === 'DOCUMENTED').length}, DIFF/INVARIANT ${bad.length}. Report: ${REPORT}`;
+  const bad = all.filter(isBad);
+  const n = (st) => all.filter((r) => r.c.status === st).length;
+  const summary = `differential: ${all.length} scenarios; SAME ${n('SAME')}, DOCUMENTED ${n('DOCUMENTED')} (${Object.keys(RULES).map((k) => `${k} ${all.filter((r) => r.c.rules.includes(k)).length}`).join(', ')}), DIFF ${n('DIFF')}, INVARIANT ${n('INVARIANT') + n('DIFF+INVARIANT')}, INVALID ${n('INVALID')}. Report: ${REPORT}`;
   console.log(summary);
   process.exit(bad.length ? 1 : 0);
 }
