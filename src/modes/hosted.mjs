@@ -98,7 +98,7 @@ export const HOSTED_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
  * deadlines, caps and retry rules are here; stdio passes no policy and keeps
  * its own timing.
  */
-export function hostedHttpPolicy({ clientIp, frameApiText } = {}) {
+export function hostedHttpPolicy({ clientIp, frameApiText, overrides } = {}) {
   return Object.freeze({
     timeoutMs: hostedTimeoutMs,
     // A shared server must not hold a socket for a stalled body: the request
@@ -111,7 +111,32 @@ export function hostedHttpPolicy({ clientIp, frameApiText } = {}) {
     retryAfterError: hostedRetryAfterError,
     extraHeaders: clientIp ? Object.freeze({ 'X-Forwarded-For': clientIp }) : null,
     frameApiText: typeof frameApiText === 'function' ? frameApiText : null,
+    ...(overrides || {}),
   });
+}
+
+/**
+ * Limits a caller may set through createPageboltServer({ mode: 'hosted', policy }).
+ * Retry rules, framing, headers and redirect handling are not overridable.
+ */
+const POLICY_OVERRIDES = {
+  timeoutMs: (v) => typeof v === 'function',
+  bodyDeadline: (v) => typeof v === 'boolean',
+  acceptedBodyMs: (v) => v === null || (Number.isFinite(v) && v > 0),
+  maxResponseBytes: (v) => Number.isInteger(v) && v > 0,
+};
+
+/** Validate a caller-supplied policy; returns a frozen copy of the allowed fields. */
+export function checkPolicyOverrides(policy) {
+  if (policy === undefined || policy === null) return null;
+  if (typeof policy !== 'object') throw new TypeError('createPageboltServer: policy must be an object');
+  const out = {};
+  for (const [k, v] of Object.entries(policy)) {
+    if (!(k in POLICY_OVERRIDES)) throw new TypeError(`createPageboltServer: policy.${k} cannot be set (allowed: ${Object.keys(POLICY_OVERRIDES).join(', ')})`);
+    if (!POLICY_OVERRIDES[k](v)) throw new TypeError(`createPageboltServer: policy.${k} has an invalid value`);
+    out[k] = v;
+  }
+  return Object.freeze(out);
 }
 
 // ─── Untrusted-content framing (random tag per tool call) ───────

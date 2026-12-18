@@ -28,7 +28,7 @@ import {
   acceptedBodyError, createHttpClient, REQUEST_TIMEOUT_MS,
 } from './http.mjs';
 import { saveLocalFile } from './delivery/local.mjs';
-import { hostedProfile, hostedTimeoutMs, hostedHttpPolicy, checkHostedOptions, makeUntrustedFraming } from './modes/hosted.mjs';
+import { hostedProfile, hostedTimeoutMs, hostedHttpPolicy, checkHostedOptions, checkPolicyOverrides, makeUntrustedFraming } from './modes/hosted.mjs';
 
 // Single source of truth for the version: package.json (also read by server.json's
 // release check, see test/metadata.test.mjs). The fallback only matters for
@@ -755,16 +755,21 @@ function resourceRegistrar(mcp) {
  * @param {Function} [options.fetch]   fetch implementation; default: globalThis.fetch looked up per request.
  * @param {object} [options.requestContext] hosted mode only:
  *   { elevenLabsKey?: string, clientIp?: string, signal?: AbortSignal, progress?: (message: string) => void }
+ * @param {object} [options.policy] hosted mode only: overrides of the hosted limits
+ *   { timeoutMs?(endpoint, method), bodyDeadline?, acceptedBodyMs?, maxResponseBytes? }
+ *   (see modes/hosted.mjs checkPolicyOverrides; retry, framing and redirect rules are fixed).
  */
 export function createPageboltServer(options = {}) {
   if (options === null || typeof options !== 'object') throw new TypeError('createPageboltServer: options must be an object');
-  const { apiKey, baseUrl, mode = 'stdio', userAgent, fetch: fetchImpl, requestContext } = options;
+  const { apiKey, baseUrl, mode = 'stdio', userAgent, fetch: fetchImpl, requestContext, policy } = options;
   if (!MODES.includes(mode)) throw new TypeError(`createPageboltServer: mode must be one of ${MODES.join(', ')} (got ${JSON.stringify(mode)})`);
   if (apiKey !== undefined && apiKey !== null && typeof apiKey !== 'string') throw new TypeError('createPageboltServer: apiKey must be a string');
   if (baseUrl !== undefined && baseUrl !== null && typeof baseUrl !== 'string') throw new TypeError('createPageboltServer: baseUrl must be a string');
   if (userAgent !== undefined && userAgent !== null && typeof userAgent !== 'string') throw new TypeError('createPageboltServer: userAgent must be a string');
   if (fetchImpl !== undefined && fetchImpl !== null && typeof fetchImpl !== 'function') throw new TypeError('createPageboltServer: fetch must be a function');
   if (requestContext !== undefined && requestContext !== null && typeof requestContext !== 'object') throw new TypeError('createPageboltServer: requestContext must be an object');
+  // stdio has no policy (its timing is the CLI's); a policy there is refused, not ignored.
+  if (policy !== undefined && policy !== null && mode !== 'hosted') throw new TypeError('createPageboltServer: policy is only for mode "hosted"');
 
   const cfg = buildConfig({
     apiKey: apiKey || undefined,
@@ -774,6 +779,7 @@ export function createPageboltServer(options = {}) {
     // Looked up per request, so a caller (or test) that swaps globalThis.fetch later is honoured.
     fetch: fetchImpl || ((...args) => globalThis.fetch(...args)),
     requestContext: requestContext || {},
+    policy,
   });
 
   const srv = new McpServer({
@@ -793,8 +799,8 @@ export function createPageboltServer(options = {}) {
 }
 
 /** Per-server configuration and the dependencies the tool handlers close over. */
-function buildConfig({ apiKey, baseUrl, mode, userAgent, fetch, requestContext }) {
-  if (mode === 'hosted') return buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext });
+function buildConfig({ apiKey, baseUrl, mode, userAgent, fetch, requestContext, policy }) {
+  if (mode === 'hosted') return buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext, policy });
   const http = createHttpClient({
     apiKey,
     baseUrl,
@@ -845,8 +851,9 @@ function buildConfig({ apiKey, baseUrl, mode, userAgent, fetch, requestContext }
  * mode 'hosted' (src/modes/hosted.mjs): no filesystem, hosted delivery,
  * job-handle video, pinned upstream, no process.env.
  */
-function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext }) {
+function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext, policy }) {
   const rc = checkHostedOptions({ apiKey, baseUrl, requestContext });
+  const overrides = checkPolicyOverrides(policy);
   // Untrusted-content framing with a random tag per tool call (port of
   // fix/mcp-security 86f3900 / e9be8e0, hosted only; stdio keeps its framing
   // until #11 lands): page text cannot guess the END marker.
@@ -861,7 +868,7 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext }
     fetch: pinnedFetch,
     missingKeyMessage: 'This hosted PageBolt MCP connection has no API key.',
     // Every hosted deadline, cap and retry rule (src/modes/hosted.mjs).
-    policy: hostedHttpPolicy({ clientIp: rc.clientIp, frameApiText: framing.frameApiText }),
+    policy: hostedHttpPolicy({ clientIp: rc.clientIp, frameApiText: framing.frameApiText, overrides }),
   });
   const deps = {
     mode: 'hosted',
@@ -873,7 +880,7 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext }
     // Never used by a hosted handler (record_video and get_job are replaced);
     // present so registerTools' shared closure has every name it expects.
     pollJob: () => { throw new Error('pollJob is not available in hosted mode'); },
-    requestTimeoutMs: () => hostedTimeoutMs('/api/v1'),
+    requestTimeoutMs: () => ((overrides && overrides.timeoutMs) || hostedTimeoutMs)('/api/v1', 'GET'),
     elevenLabsKey: () => rc.elevenLabsKey || null,
     elevenLabsRouting: (apiParams) => elevenLabsRouting(apiParams, () => rc.elevenLabsKey || null),
     wrapUntrusted: framing.wrapUntrusted,

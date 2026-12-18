@@ -543,3 +543,36 @@ test('policy: maxResponseBytes caps streamed and declared bodies (hosted); stdio
   assert.equal((await (await stdio.c.callApi('/api/v1/usage')).json()).data.length, 5000);
   assert.equal(stdio.calls[0].redirect, undefined, 'stdio keeps fetch\'s default redirect handling');
 });
+
+// ─── Review round 1: a supplied policy is honoured ───────────────
+test('policy option: createPageboltServer({ mode: hosted, policy }) applies the supplied limits', async () => {
+  const big = Buffer.from(JSON.stringify({ plan: 'p', usage: { current: 1, limit: 2, remaining: 1 }, pad: 'x'.repeat(5000) }));
+  const server = createPageboltServer({
+    apiKey: 'k', mode: 'hosted', baseUrl: 'http://api.test',
+    fetch: async () => new Response(big, { status: 200, headers: { 'content-type': 'application/json' } }),
+    policy: { maxResponseBytes: 1024, timeoutMs: () => 2000 },
+  });
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 't', version: '0' });
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  try {
+    const r = await client.callTool({ name: 'check_usage', arguments: {} });
+    assert.equal(r.isError, true, textOf(r));
+    assert.match(textOf(r), /larger than 1024 bytes/);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test('policy option: only limit fields, only in hosted mode, validated', () => {
+  const ok = { apiKey: 'k', mode: 'hosted' };
+  assert.throws(() => createPageboltServer({ ...ok, policy: { retryStatus: () => true } }), /policy\.retryStatus/);
+  assert.throws(() => createPageboltServer({ ...ok, policy: { maxResponseBytes: -1 } }), /maxResponseBytes/);
+  assert.throws(() => createPageboltServer({ ...ok, policy: { timeoutMs: 5 } }), /timeoutMs/);
+  assert.throws(() => createPageboltServer({ ...ok, policy: { bodyDeadline: 'yes' } }), /bodyDeadline/);
+  assert.throws(() => createPageboltServer({ apiKey: 'k', policy: { maxResponseBytes: 10 } }), /hosted/);
+  createPageboltServer({ ...ok, policy: { acceptedBodyMs: 1000, bodyDeadline: false } });
+});
