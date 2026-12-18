@@ -889,6 +889,7 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext, 
   const profile = hostedProfile({
     callApi: http.callApi, reportProgress, noteFacts, sleep, callContext, acceptedBodyError, wrapUntrusted: framing.wrapUntrusted,
     requestContext: rc,
+    inlineMaxBytes: overrides && overrides.inlineMaxBytes,
     obj, S, N, ANY, arr, UNTRUSTED_NOTICE, TOOL_META, imageMimeType, videoMimeType,
   });
   return {

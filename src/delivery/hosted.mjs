@@ -3,7 +3,7 @@
  * touches the filesystem or the network.
  */
 
-/** Largest binary result returned inline (image or embedded resource). */
+/** Largest binary result returned inline (image, audio or embedded resource), per item: 4 MiB. Overridable via policy.inlineMaxBytes. */
 export const INLINE_MAX_BYTES = 4 * 1024 * 1024;
 
 /** Decoded size of a base64 string (0 for anything else). */
@@ -14,10 +14,12 @@ export function base64Bytes(b64) {
   return Math.max(0, Math.floor((s.length * 3) / 4) - pad);
 }
 
+/** Binary units, as advertised (4 MiB = 4,194,304 bytes); whole values print without decimals. */
 export function formatBytes(n) {
   if (typeof n !== 'number' || !Number.isFinite(n)) return '? bytes';
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  const fmt = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+  if (n >= 1024 * 1024) return `${fmt(n / (1024 * 1024))} MiB`;
+  if (n >= 1024) return `${fmt(n / 1024)} KiB`;
   return `${n} bytes`;
 }
 

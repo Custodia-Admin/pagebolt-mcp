@@ -148,7 +148,7 @@ test('5: take_screenshot returns the image inline up to 4 MB, and refuses to inl
     const tooBig = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
     assert.equal(tooBig.isError, true);
     assert.ok(!tooBig.content.some((c) => c.type === 'image'));
-    assert.match(textOf(tooBig), /larger than the 4\.0 MB/);
+    assert.match(textOf(tooBig), /larger than the 4 MiB/);
   });
 });
 
@@ -613,4 +613,64 @@ test('api-docs (hosted): a stalled docs body is cut at the policy deadline', asy
 test('api-docs (hosted): a normal docs body is returned', async () => {
   const r = await readDocs(async () => new Response('# PageBolt docs', { status: 200 }));
   assert.equal(r.text, '# PageBolt docs');
+});
+
+// ─── Review round 1: one inline limit (4 MiB) for every tool ─────
+const MiB4 = 4 * 1024 * 1024;
+const b64 = (n) => Buffer.alloc(n, 7).toString('base64');
+function bigImageApi(n) {
+  return (call) => {
+    const path = call.url.replace(/^https?:\/\/[^/]+/, '');
+    if (path.startsWith('/api/v1/og-image')) return reply({ data: b64(n), size_bytes: n, duration_ms: 1 });
+    if (path.startsWith('/api/v1/observe')) return reply({ title: 't', url: 'https://e.com', pageType: 'g', elements: [], duration_ms: 1, screenshot: { base64: b64(n), format: 'png' } });
+    if (path.startsWith('/api/v1/diff')) return reply({ diff_image: b64(n), changed_pct: 1, changed_pixels: 1, total_pixels: 10, duration_ms: 1 });
+    if (path.startsWith('/api/v1/screenshot')) return reply({ data: b64(n), size_bytes: n, duration_ms: 1 });
+    if (path.startsWith('/api/v1/sequence')) return reply({ outputs: [{ type: 'screenshot', name: 's', data: b64(n), content_type: 'image/png', format: 'png', size_bytes: n, step_index: 1 }], step_results: [], steps_completed: 2, total_steps: 2, total_duration_ms: 1, usage: { outputs_charged: 1, remaining: 1 } });
+    return stubApi()(call);
+  };
+}
+const IMAGE_TOOLS = [
+  ['create_og_image', { title: 'Hi' }],
+  ['observe_page', { url: 'https://example.com', includeScreenshot: true }],
+  ['visual_diff', { url_a: 'https://example.com', url_b: 'https://example.org' }],
+  ['take_screenshot', { url: 'https://example.com' }],
+  ['run_sequence', { steps: [{ action: 'navigate', url: 'https://example.com' }, { action: 'screenshot' }] }],
+];
+const binaryBytes = (r) => r.content.filter((c) => c.type === 'image' || c.type === 'audio').map((c) => Buffer.from(c.data, 'base64').length)
+  .concat(r.content.filter((c) => c.type === 'resource' && c.resource.blob).map((c) => Buffer.from(c.resource.blob, 'base64').length));
+
+test('inline limit: no hosted tool returns an inline image above 4 MiB; exactly 4 MiB is returned', async () => {
+  for (const [name, args] of IMAGE_TOOLS) {
+    await withServer({ handler: bigImageApi(MiB4 + 1) }, async (client) => {
+      const r = await client.callTool({ name, arguments: args });
+      assert.ok(binaryBytes(r).every((n) => n <= MiB4), `${name}: returned ${binaryBytes(r)} bytes inline`);
+      assert.match(textOf(r), /4 MiB/, `${name}: the withheld note names the limit`);
+      if (name === 'observe_page') assert.notEqual(r.isError, true, 'observe_page keeps its text view');
+      else assert.equal(r.isError, true, `${name}: nothing usable left`);
+    });
+    await withServer({ handler: bigImageApi(MiB4) }, async (client) => {
+      const r = await client.callTool({ name, arguments: args });
+      assert.notEqual(r.isError, true, `${name}: ${textOf(r).slice(0, 200)}`);
+      assert.ok(binaryBytes(r).includes(MiB4), `${name}: the 4 MiB image is returned`);
+    });
+  }
+});
+
+test('inline limit: policy.inlineMaxBytes sets the one limit for every tool', async () => {
+  const server = createPageboltServer({ apiKey: 'k', mode: 'hosted', baseUrl: 'http://api.test', fetch: async (url, init) => bigImageApi(2048)({ url: String(url), method: init.method, headers: init.headers }), policy: { inlineMaxBytes: 1024 } });
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 't', version: '0' });
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  try {
+    for (const [name, args] of IMAGE_TOOLS) {
+      const r = await client.callTool({ name, arguments: args });
+      assert.ok(binaryBytes(r).every((n) => n <= 1024), `${name}: ${binaryBytes(r)}`);
+      assert.match(textOf(r), /1 KiB/, name);
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });

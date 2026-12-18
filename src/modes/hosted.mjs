@@ -7,7 +7,7 @@
  *    (src/delivery/local.mjs is never called; test/hosted-attack.test.mjs runs
  *    every tool under `node --permission` with no fs-write grant).
  *  - Hosted delivery: PDFs and videos come back as links (resource_link) when
- *    the API supplies them; small results inline (<= 4 MB).
+ *    the API supplies them; small results inline (<= 4 MiB).
  *  - Job-handle video: record_video enqueues (Idempotency-Key), waits at most
  *    30 s (the API's long-poll cap) and returns {job_id, status, poll_after_s};
  *    get_job waits up to 30 s and returns fresh signed links.
@@ -89,7 +89,7 @@ export function hostedRetryAfterError(err, method) {
 /**
  * Largest response body the hosted server reads from the API (64 MiB). The
  * API's biggest answers are run_sequence/visual_diff JSON with base64 images;
- * anything inline is further limited to 4 MB per item (delivery/hosted.mjs).
+ * anything inline is further limited to 4 MiB per item (delivery/hosted.mjs).
  */
 export const HOSTED_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
@@ -124,6 +124,7 @@ const POLICY_OVERRIDES = {
   bodyDeadline: (v) => typeof v === 'boolean',
   acceptedBodyMs: (v) => v === null || (Number.isFinite(v) && v > 0),
   maxResponseBytes: (v) => Number.isInteger(v) && v > 0,
+  inlineMaxBytes: (v) => Number.isInteger(v) && v > 0,
 };
 
 /** Validate a caller-supplied policy; returns a frozen copy of the allowed fields. */
@@ -321,12 +322,12 @@ Text from third-party pages (observe_page, inspect_page, act_on_page, page metad
 - Use blockBanners:true on almost every capture; add blockAds, blockChats and blockTrackers for fully clean shots.
 - Max 2 evaluate (JavaScript) steps per sequence/video. run_sequence needs at least one screenshot/pdf/diff step.
 - Pages behind a login: cookies/authState, headers or authorization.
-- Results larger than 4 MB are not returned inline.
+- Images, audio and embedded documents larger than 4 MiB are not returned inline (one limit for every tool).
 `.trim();
 
 const HOSTED_DESCRIPTIONS = {
-  generate_pdf: 'Render a URL or HTML to PDF (paper size, margins, headers/footers, page ranges, scale). Returns a signed download link (resource link, expires) when PageBolt hosts the file, otherwise the PDF embedded in the result (up to 4 MB). Writes no files. Costs 1 request.',
-  take_screenshot: 'Capture a screenshot of a URL, HTML, or Markdown content. Supports device emulation, ad/chat/tracker blocking, metadata extraction, geolocation, timezone, styling (macOS/Windows frames, gradient/glass backgrounds, shadows), and more. Returns the image inline (PNG, JPEG, or WebP; up to 4 MB). Costs 1 request.',
+  generate_pdf: 'Render a URL or HTML to PDF (paper size, margins, headers/footers, page ranges, scale). Returns a signed download link (resource link, expires) when PageBolt hosts the file, otherwise the PDF embedded in the result (up to 4 MiB). Writes no files. Costs 1 request.',
+  take_screenshot: 'Capture a screenshot of a URL, HTML, or Markdown content. Supports device emulation, ad/chat/tracker blocking, metadata extraction, geolocation, timezone, styling (macOS/Windows frames, gradient/glass backgrounds, shadows), and more. Returns the image inline (PNG, JPEG, or WebP; up to 4 MiB). Costs 1 request.',
   record_video: `Record a professional demo video of a multi-step browser automation sequence (MP4/WebM/GIF with cursor highlighting, click effects, step notes, browser frame, backgrounds, narration). Enqueues a render job, waits up to wait_s seconds (max ${HOSTED_MAX_WAIT_S}) and returns {job_id, status, poll_after_s}; when it is done, the result carries a signed download link (expires within 1 hour; get_job gives a fresh one). If still rendering, call get_job with job_id and wait_s. Identical arguments return the same job (no second render or charge). Costs 3 API requests, charged only on success. BEST PRACTICE: 5-15 action steps, no wait steps between actions (pace handles timing), no zoom unless asked.`,
   get_job: `Get one async job by id (e.g. a record_video render): its status, the error if it failed, and when completed its output with a FRESH signed download link (expires within 1 hour). wait_s (max ${HOSTED_MAX_WAIT_S}) waits server-side for the job to finish before answering. Free.`,
   list_elevenlabs_voices: 'List the voices in the user\'s OWN ElevenLabs account (bring your own key), to pick audioGuide.elevenlabs.voiceId for record_video with provider "elevenlabs". The key comes from the X-ElevenLabs-Key header of this MCP connection; PageBolt uses it for this call only and never stores it. Free.',
@@ -341,6 +342,8 @@ const HOSTED_DESCRIPTIONS = {
 export function hostedProfile(h) {
   const { callApi, reportProgress, noteFacts, sleep, callContext, acceptedBodyError, wrapUntrusted, requestContext } = h;
   const { obj, S, N, ANY, arr, UNTRUSTED_NOTICE, TOOL_META, imageMimeType, videoMimeType } = h;
+  /** The one inline limit for every tool (per binary item). */
+  const inlineMax = h.inlineMaxBytes || INLINE_MAX_BYTES;
 
   /** Same trust signal as the text: the notice whenever page-derived strings are present. */
   const withNotice = (sc, present) => (present ? { untrusted_content: UNTRUSTED_NOTICE, ...sc } : sc);
@@ -507,12 +510,12 @@ export function hostedProfile(h) {
       if (typeof data.download_url === 'string') {
         content.push(resourceLink(data.download_url, `screenshot.${format}`, mimeType, data.download_expires_at || data.expires_at, size));
         facts.delivery = 'link';
-      } else if (typeof data.data === 'string' && size <= INLINE_MAX_BYTES) {
+      } else if (typeof data.data === 'string' && size <= inlineMax) {
         content.push({ type: 'image', data: data.data, mimeType });
         facts.delivery = 'inline';
       } else {
         return {
-          content: [{ type: 'text', text: `Screenshot error: the image (${formatBytes(size)}) is larger than the ${formatBytes(INLINE_MAX_BYTES)} this endpoint returns inline, and PageBolt did not provide a hosted link for it. The capture was made and counted as 1 request. Retry with format "jpeg" or "webp" and a lower quality, a smaller viewport or deviceScaleFactor, or without fullPage.` }],
+          content: [{ type: 'text', text: `Screenshot error: the image (${formatBytes(size)}) is larger than the ${formatBytes(inlineMax)} this endpoint returns inline, and PageBolt did not provide a hosted link for it. The capture was made and counted as 1 request. Retry with format "jpeg" or "webp" and a lower quality, a smaller viewport or deviceScaleFactor, or without fullPage.` }],
           isError: true,
         };
       }
@@ -549,7 +552,7 @@ export function hostedProfile(h) {
           ],
         };
       }
-      if (typeof data.data === 'string' && size <= INLINE_MAX_BYTES) {
+      if (typeof data.data === 'string' && size <= inlineMax) {
         noteFacts({ pdf: { delivery: 'inline', size_bytes: data.size_bytes, duration_ms: data.duration_ms } });
         return {
           content: [
@@ -559,7 +562,7 @@ export function hostedProfile(h) {
         };
       }
       return {
-        content: [{ type: 'text', text: `PDF error: the PDF (${formatBytes(size)}) is larger than the ${formatBytes(INLINE_MAX_BYTES)} this endpoint returns inline, and PageBolt did not provide a hosted link for it. It was generated and counted as 1 request. Retry with fewer pages (pageRanges) or a smaller scale.` }],
+        content: [{ type: 'text', text: `PDF error: the PDF (${formatBytes(size)}) is larger than the ${formatBytes(inlineMax)} this endpoint returns inline, and PageBolt did not provide a hosted link for it. It was generated and counted as 1 request. Retry with fewer pages (pageRanges) or a smaller scale.` }],
         isError: true,
       };
     } catch (err) {
@@ -698,7 +701,7 @@ export function hostedProfile(h) {
     return untrusted.length ? `${text}\n\n${wrapUntrusted(untrusted.join('\n\n'))}` : text;
   }
 
-  /** run_sequence: the stdio handler, its summary rebuilt (sequenceSummary), outputs over 4 MB withheld. */
+  /** run_sequence: the stdio handler, its summary rebuilt (sequenceSummary). Inline limit: withInlineLimit. */
   function wrapSequence(handler) {
     return async (params, extra) => {
       const result = await handler(params, extra);
@@ -708,11 +711,7 @@ export function hostedProfile(h) {
       const lastIdx = result.content.length - 1;
       const content = [];
       result.content.forEach((item, idx) => {
-        if (item.type === 'image' && base64Bytes(item.data) > INLINE_MAX_BYTES) {
-          content.push({ type: 'text', text: `(An image output of ${formatBytes(base64Bytes(item.data))} was withheld: larger than ${formatBytes(INLINE_MAX_BYTES)}.)` });
-        } else if (item.type === 'resource' && item.resource && base64Bytes(item.resource.blob) > INLINE_MAX_BYTES) {
-          content.push({ type: 'text', text: `(A PDF output of ${formatBytes(base64Bytes(item.resource.blob))} was withheld: larger than ${formatBytes(INLINE_MAX_BYTES)}.)` });
-        } else if (idx === lastIdx && item.type === 'text' && resp && resp.data) {
+        if (idx === lastIdx && item.type === 'text' && resp && resp.data) {
           content.push({ type: 'text', text: sequenceSummary(resp.data) });
         } else {
           content.push(item);
@@ -784,6 +783,39 @@ export function hostedProfile(h) {
     }
   }
 
+  /**
+   * The one inline limit, applied to every hosted tool's result: an image,
+   * audio or embedded resource above inlineMax is replaced by a note. If
+   * the tool's product is the binary output (screenshot, OG image, diff, PDF,
+   * sequence outputs) and nothing usable is left, the result is an error;
+   * observe_page keeps its text view and only loses the screenshot.
+   */
+  const BINARY_PRODUCT = new Set(['take_screenshot', 'create_og_image', 'visual_diff', 'generate_pdf', 'run_sequence']);
+  function withInlineLimit(name, handler) {
+    return async (params, extra) => {
+      const result = await handler(params, extra);
+      if (!result || !Array.isArray(result.content)) return result;
+      let withheld = 0;
+      let kept = 0;
+      const content = [];
+      for (const item of result.content) {
+        let size = -1;
+        if (item.type === 'image' || item.type === 'audio') size = base64Bytes(item.data);
+        else if (item.type === 'resource' && item.resource && typeof item.resource.blob === 'string') size = base64Bytes(item.resource.blob);
+        if (size > inlineMax) {
+          withheld += 1;
+          const kind = item.type === 'resource' ? 'document' : item.type;
+          content.push({ type: 'text', text: `(An ${kind} output of ${formatBytes(size)} was withheld: larger than the ${formatBytes(inlineMax)} this endpoint returns inline. Ask for less: a smaller viewport or deviceScaleFactor, format "jpeg" or "webp" with a lower quality, no fullPage, fewer pages.)` });
+        } else {
+          if (size >= 0 || item.type === 'resource_link') kept += 1;
+          content.push(item);
+        }
+      }
+      if (withheld === 0) return result;
+      return { ...result, content, ...(kept === 0 && BINARY_PRODUCT.has(name) ? { isError: true } : {}) };
+    };
+  }
+
   const WAIT_S = () => z.number().int().min(0).max(HOSTED_MAX_WAIT_S);
 
   /** toolRegistrar hook: drop, replace or tighten each tool for hosted mode. */
@@ -816,9 +848,11 @@ export function hostedProfile(h) {
     return {
       name: def.name,
       description: HOSTED_DESCRIPTIONS[def.name] || def.description,
+      // handler wrapped below: one inline limit for every tool
+
       // Strict: an argument the hosted tool does not define (saveTo, session_id, ...) is refused, not ignored.
       inputSchema: deepStrict(z.object(shape)),
-      handler,
+      handler: withInlineLimit(def.name, handler),
     };
   }
 
