@@ -1,0 +1,1772 @@
+[
+ {
+  "s": {
+   "name": "take_screenshot req#1 normal none id=1",
+   "tool": "take_screenshot",
+   "variant": null,
+   "args": {
+    "url": "https://example.com"
+   },
+   "target": 1,
+   "behaviour": "normal",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1371,
+     "at": 1797557673780
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "image",
+      "data": "UE5HREFUQQ==",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "text",
+      "text": "Screenshot captured successfully. Format: png, Size: 7 bytes, Duration: 5ms"
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 48,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1399,
+     "at": 1797557673816
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "image",
+      "data": "UE5HREFUQQ==",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "text",
+      "text": "Screenshot captured successfully. Format: png, Size: 7 bytes, Duration: 5ms"
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 52,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ },
+ {
+  "s": {
+   "name": "take_screenshot req#1 http500-always none id=1",
+   "tool": "take_screenshot",
+   "variant": null,
+   "args": {
+    "url": "https://example.com"
+   },
+   "target": 1,
+   "behaviour": "http500-always",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1319,
+     "at": 1797557673737
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1415,
+     "at": 1797557673833
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": true,
+    "content": [
+     {
+      "type": "text",
+      "text": "Screenshot error: PageBolt API error (500): boom"
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 255,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1381,
+     "at": 1797557673800
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1464,
+     "at": 1797557673883
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": true,
+    "content": [
+     {
+      "type": "text",
+      "text": "Screenshot error: PageBolt API error (500): boom"
+     },
+     {
+      "type": "text",
+      "text": "How to fix: PageBolt had a server-side error (HTTP 500); this call was already retried once. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 169,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "DOCUMENTED",
+  "rules": [
+   "GUIDANCE"
+  ]
+ },
+ {
+  "s": {
+   "name": "take_screenshot req#1 http429 none id=1",
+   "tool": "take_screenshot",
+   "variant": null,
+   "args": {
+    "url": "https://example.com"
+   },
+   "target": 1,
+   "behaviour": "http429",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1368,
+     "at": 1797557673787
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1431,
+     "at": 1797557673850
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "image",
+      "data": "UE5HREFUQQ==",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "text",
+      "text": "Screenshot captured successfully. Format: png, Size: 7 bytes, Duration: 5ms"
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 137,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1364,
+     "at": 1797557673783
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/screenshot",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1424,
+     "at": 1797557673843
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "image",
+      "data": "UE5HREFUQQ==",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "text",
+      "text": "Screenshot captured successfully. Format: png, Size: 7 bytes, Duration: 5ms"
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 150,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ },
+ {
+  "s": {
+   "name": "generate_pdf req#1 normal none id=1",
+   "tool": "generate_pdf",
+   "variant": null,
+   "args": {
+    "url": "https://example.com"
+   },
+   "target": 1,
+   "behaviour": "normal",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/pdf",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1352,
+     "at": 1797557673772
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://pdf/output.pdf",
+       "mimeType": "application/pdf",
+       "blob": "JVBERi0xLjQgZmFrZQ=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "PDF generated successfully.\n  File: <CWD>/output.pdf\n  Size: 13 bytes\n  Duration: 5ms"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "output.pdf",
+     "hash": "932d2676c1e461ba",
+     "mtime": 1797557673816.3425
+    }
+   ],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 61,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/pdf",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1375,
+     "at": 1797557673795
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://pdf/output.pdf",
+       "mimeType": "application/pdf",
+       "blob": "JVBERi0xLjQgZmFrZQ=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "PDF generated successfully.\n  File: <CWD>/output.pdf\n  Size: 13 bytes\n  Duration: 5ms"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "output.pdf",
+     "hash": "932d2676c1e461ba",
+     "mtime": 1797557673844.343
+    }
+   ],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 45,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ },
+ {
+  "s": {
+   "name": "generate_pdf req#1 normal cancel@request id=0",
+   "tool": "generate_pdf",
+   "variant": null,
+   "args": {
+    "url": "https://example.com"
+   },
+   "target": 1,
+   "behaviour": "normal",
+   "mode": "cancel@request",
+   "id": 0
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/pdf",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1859,
+     "at": 1797557675925
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://pdf/output.pdf",
+       "mimeType": "application/pdf",
+       "blob": "JVBERi0xLjQgZmFrZQ=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "PDF generated successfully.\n  File: <CWD>/output.pdf\n  Size: 13 bytes\n  Duration: 5ms"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "output.pdf",
+     "hash": "932d2676c1e461ba",
+     "mtime": 1797557676014.3704
+    }
+   ],
+   "triggeredAt": 1797557675930,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 46,
+   "notes": [],
+   "messagesAfterTrigger": 1,
+   "triggerSentAt": 1797557675930,
+   "releasedAt": 1797557675965,
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/pdf",
+     "hash": "9b7fa90d8f3fa9ab",
+     "t": 1967,
+     "at": 1797557676035
+    }
+   ],
+   "outcome": {
+    "kind": "none"
+   },
+   "files": [],
+   "triggeredAt": 1797557676040,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 39,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "triggerSentAt": 1797557676040,
+   "releasedAt": 1797557676072,
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "DOCUMENTED",
+  "rules": [
+   "CANCEL"
+  ]
+ },
+ {
+  "s": {
+   "name": "run_sequence req#1 normal none id=1",
+   "tool": "run_sequence",
+   "variant": null,
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     },
+     {
+      "action": "screenshot",
+      "name": "s"
+     }
+    ]
+   },
+   "target": 1,
+   "behaviour": "normal",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/sequence",
+     "hash": "10616ccbe6bafd71",
+     "t": 1932,
+     "at": 1797557676022
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "image",
+      "data": "UE5HREFUQQ==",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "text",
+      "text": "[s] Screenshot — png, 7 bytes, step 1"
+     },
+     {
+      "type": "text",
+      "text": "Sequence complete: 2/2 steps, 1 outputs, 5ms total.\nUsage: 1 request(s) charged, 99 remaining."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 41,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/sequence",
+     "hash": "10616ccbe6bafd71",
+     "t": 2009,
+     "at": 1797557676100
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "image",
+      "data": "UE5HREFUQQ==",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "text",
+      "text": "[s] Screenshot — png, 7 bytes, step 1"
+     },
+     {
+      "type": "text",
+      "text": "Sequence complete: 2/2 steps, 1 outputs, 5ms total.\nUsage: 1 request(s) charged, 99 remaining."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 37,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ },
+ {
+  "s": {
+   "name": "record_video[async] req#1 accepted-no-job-id none id=1",
+   "tool": "record_video",
+   "variant": "async",
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     }
+    ]
+   },
+   "target": 1,
+   "behaviour": "accepted-no-job-id",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1873,
+     "at": 1797557676051
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "24f0542c719a8dc4",
+     "t": 1937,
+     "at": 1797557676115
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://video/recording.mp4",
+       "mimeType": "video/mp4",
+       "blob": "U1lOQy1WSURFTw=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "Video recorded successfully.\n  File:     <CWD>/recording.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 4.0s\n  Frames:   120\n  Steps:    1/1 completed\n  Cost:     3 API requests\n  Remaining: 100 requests"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "recording.mp4",
+     "hash": "cf82d6f0e0b68d62",
+     "mtime": 1797557676126.3718
+    }
+   ],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 114,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1879,
+     "at": 1797557676058
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": true,
+    "content": [
+     {
+      "type": "text",
+      "text": "Video recording error: PageBolt API error: PageBolt accepted the request (HTTP 202) but its answer had no job id. The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 39,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "DOCUMENTED",
+  "rules": [
+   "ACCEPTED_NO_RESUBMIT"
+  ]
+ },
+ {
+  "s": {
+   "name": "record_video[async] req#1 stalled-body eof@body id=\"\"",
+   "tool": "record_video",
+   "variant": "async",
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     }
+    ]
+   },
+   "target": 1,
+   "behaviour": "stalled-body",
+   "mode": "eof@body",
+   "id": ""
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1978,
+     "at": 1797557676241
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "24f0542c719a8dc4",
+     "t": 4677,
+     "at": 1797557678940
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://video/recording.mp4",
+       "mimeType": "video/mp4",
+       "blob": "U1lOQy1WSURFTw=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "Video recorded successfully.\n  File:     <CWD>/recording.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 4.0s\n  Frames:   120\n  Steps:    1/1 completed\n  Cost:     3 API requests\n  Remaining: 100 requests"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "recording.mp4",
+     "hash": "cf82d6f0e0b68d62",
+     "mtime": 1797557678948.8303
+    }
+   ],
+   "triggeredAt": 1797557676263,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 2972,
+   "notes": [],
+   "messagesAfterTrigger": 1,
+   "triggerSentAt": 1797557676263,
+   "releasedAt": 1797557676293,
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1855,
+     "at": 1797557676118
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": true,
+    "content": [
+     {
+      "type": "text",
+      "text": "Video recording error: PageBolt API error: PageBolt accepted the request (HTTP 202) but its response body could not be read (terminated). The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": 1797557676139,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 2695,
+   "notes": [],
+   "messagesAfterTrigger": 1,
+   "triggerSentAt": 1797557676139,
+   "releasedAt": 1797557676170,
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "DOCUMENTED",
+  "rules": [
+   "ACCEPTED_NO_RESUBMIT"
+  ]
+ },
+ {
+  "s": {
+   "name": "record_video[async] req#1 slow-body none id=1",
+   "tool": "record_video",
+   "variant": "async",
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     }
+    ]
+   },
+   "target": 1,
+   "behaviour": "slow-body",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1395,
+     "at": 1797557677760
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 2920,
+     "at": 1797557679285
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "text",
+      "text": "Video recorded successfully (hosted).\n  Job ID:   job_d\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 1.0s\n  Watch:    https://pagebolt.dev/v/job_d\n  File URL: <STUB>/v/job_d/file\n  Visibility: private\n"
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 169,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1358,
+     "at": 1797557677723
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 2902,
+     "at": 1797557679267
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "text",
+      "text": "Video recorded successfully (hosted).\n  Job ID:   job_d\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 1.0s\n  Watch:    https://pagebolt.dev/v/job_d\n  File URL: <STUB>/v/job_d/file\n  Visibility: private\n"
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 133,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ },
+ {
+  "s": {
+   "name": "record_video[async] req#2 normal cancel@body id=1",
+   "tool": "record_video",
+   "variant": "async",
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     }
+    ]
+   },
+   "target": 2,
+   "behaviour": "normal",
+   "mode": "cancel@body",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1444,
+     "at": 1797557677859
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1490,
+     "at": 1797557677905
+    }
+   ],
+   "outcome": {
+    "kind": "none"
+   },
+   "files": [],
+   "triggeredAt": 1797557677927,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 35,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "triggerSentAt": 1797557677927,
+   "releasedAt": 1797557677957,
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1509,
+     "at": 1797557677924
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1572,
+     "at": 1797557677987
+    }
+   ],
+   "outcome": {
+    "kind": "none"
+   },
+   "files": [],
+   "triggeredAt": 1797557678009,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 41,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "triggerSentAt": 1797557678009,
+   "releasedAt": 1797557678040,
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ },
+ {
+  "s": {
+   "name": "record_video[async] req#2 stalled-headers none id=1",
+   "tool": "record_video",
+   "variant": "async",
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     }
+    ]
+   },
+   "target": 2,
+   "behaviour": "stalled-headers",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1346,
+     "at": 1797557678260
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1402,
+     "at": 1797557678316
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": true,
+    "content": [
+     {
+      "type": "text",
+      "text": "Video recording error: PageBolt API error: request timed out after 120s. The target site may be slow or unresponsive."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 51,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1451,
+     "at": 1797557678366
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1502,
+     "at": 1797557678417
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": true,
+    "content": [
+     {
+      "type": "text",
+      "text": "Video recording error: PageBolt API error: request timed out after 120s. The target site may be slow or unresponsive."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 57,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ },
+ {
+  "s": {
+   "name": "record_video[sync] req#1 normal none id=1",
+   "tool": "record_video",
+   "variant": "sync",
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     }
+    ],
+    "saveTo": "rec.mp4"
+   },
+   "target": 1,
+   "behaviour": "normal",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "24f0542c719a8dc4",
+     "t": 1537,
+     "at": 1797557680419
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://video/recording.mp4",
+       "mimeType": "video/mp4",
+       "blob": "U1lOQy1WSURFTw=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "Video recorded successfully.\n  File:     <CWD>/rec.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 4.0s\n  Frames:   120\n  Steps:    1/1 completed\n  Cost:     3 API requests\n  Remaining: 100 requests"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "rec.mp4",
+     "hash": "cf82d6f0e0b68d62",
+     "mtime": 1797557680468.4265
+    }
+   ],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 51,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "24f0542c719a8dc4",
+     "t": 1477,
+     "at": 1797557680360
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://video/recording.mp4",
+       "mimeType": "video/mp4",
+       "blob": "U1lOQy1WSURFTw=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "Video recorded successfully.\n  File:     <CWD>/rec.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 4.0s\n  Frames:   120\n  Steps:    1/1 completed\n  Cost:     3 API requests\n  Remaining: 100 requests"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "rec.mp4",
+     "hash": "cf82d6f0e0b68d62",
+     "mtime": 1797557680406.4258
+    }
+   ],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 65,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ },
+ {
+  "s": {
+   "name": "record_video[async+download] req#1 stalled-body none id=1",
+   "tool": "record_video",
+   "variant": "async+download",
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     }
+    ],
+    "async": true,
+    "saveTo": "dl.mp4"
+   },
+   "target": 1,
+   "behaviour": "stalled-body",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1612,
+     "at": 1797557680950
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "24f0542c719a8dc4",
+     "t": 4226,
+     "at": 1797557683564
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://video/recording.mp4",
+       "mimeType": "video/mp4",
+       "blob": "U1lOQy1WSURFTw=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "Video recorded successfully.\n  File:     <CWD>/dl.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 4.0s\n  Frames:   120\n  Steps:    1/1 completed\n  Cost:     3 API requests\n  Remaining: 100 requests"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "dl.mp4",
+     "hash": "cf82d6f0e0b68d62",
+     "mtime": 1797557683569.4658
+    }
+   ],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 31,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1618,
+     "at": 1797557680957
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": true,
+    "content": [
+     {
+      "type": "text",
+      "text": "Video recording error: PageBolt API error: PageBolt accepted the request (HTTP 202) but its response body could not be read (terminated). The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 30,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "DOCUMENTED",
+  "rules": [
+   "ACCEPTED_NO_RESUBMIT"
+  ]
+ },
+ {
+  "s": {
+   "name": "record_video[async+download] req#2 normal cancel@request id=1",
+   "tool": "record_video",
+   "variant": "async+download",
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     }
+    ],
+    "async": true,
+    "saveTo": "dl.mp4"
+   },
+   "target": 2,
+   "behaviour": "normal",
+   "mode": "cancel@request",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1535,
+     "at": 1797557681151
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1598,
+     "at": 1797557681214
+    },
+    {
+     "method": "GET",
+     "path": "/v/job_d/file",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1670,
+     "at": 1797557681286
+    }
+   ],
+   "outcome": {
+    "kind": "none"
+   },
+   "files": [
+    {
+     "name": "dl.mp4",
+     "hash": "f2d0ef11138e27b6",
+     "mtime": 1797557681296.437
+    }
+   ],
+   "triggeredAt": 1797557681215,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 38,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "triggerSentAt": 1797557681215,
+   "releasedAt": 1797557681245,
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1772,
+     "at": 1797557681389
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1850,
+     "at": 1797557681467
+    }
+   ],
+   "outcome": {
+    "kind": "none"
+   },
+   "files": [],
+   "triggeredAt": 1797557681467,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 29,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "triggerSentAt": 1797557681467,
+   "releasedAt": 1797557681498,
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "DOCUMENTED",
+  "rules": [
+   "CANCEL"
+  ]
+ },
+ {
+  "s": {
+   "name": "record_video[async+download] req#3 normal none id=1",
+   "tool": "record_video",
+   "variant": "async+download",
+   "args": {
+    "steps": [
+     {
+      "action": "navigate",
+      "url": "https://example.com"
+     }
+    ],
+    "async": true,
+    "saveTo": "dl.mp4"
+   },
+   "target": 3,
+   "behaviour": "normal",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1668,
+     "at": 1797557681507
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1721,
+     "at": 1797557681560
+    },
+    {
+     "method": "GET",
+     "path": "/v/job_d/file",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1733,
+     "at": 1797557681572
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://video/recording.mp4",
+       "mimeType": "video/mp4",
+       "blob": "RkFLRS1NUDQ="
+      }
+     },
+     {
+      "type": "text",
+      "text": "Video recorded successfully.\n  File:     <CWD>/dl.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 1.0s\n  Job ID:   job_d\n  Watch:    https://pagebolt.dev/v/job_d\n  File URL: <STUB>/v/job_d/file\n  Visibility: private"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "dl.mp4",
+     "hash": "f2d0ef11138e27b6",
+     "mtime": 1797557681581.4407
+    }
+   ],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 107,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/v1/video",
+     "hash": "d320ba2def6c9eea",
+     "t": 1740,
+     "at": 1797557681580
+    },
+    {
+     "method": "GET",
+     "path": "/api/v1/jobs/job_d",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1801,
+     "at": 1797557681641
+    },
+    {
+     "method": "GET",
+     "path": "/v/job_d/file",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1819,
+     "at": 1797557681659
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "resource",
+      "resource": {
+       "uri": "pagebolt://video/recording.mp4",
+       "mimeType": "video/mp4",
+       "blob": "RkFLRS1NUDQ="
+      }
+     },
+     {
+      "type": "text",
+      "text": "Video recorded successfully.\n  File:     <CWD>/dl.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 1.0s\n  Job ID:   job_d\n  Watch:    https://pagebolt.dev/v/job_d\n  File URL: <STUB>/v/job_d/file\n  Visibility: private"
+     }
+    ]
+   },
+   "files": [
+    {
+     "name": "dl.mp4",
+     "hash": "f2d0ef11138e27b6",
+     "mtime": 1797557681670.442
+    }
+   ],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 147,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ },
+ {
+  "s": {
+   "name": "list_elevenlabs_voices req#1 http401-then-stalled-headers none id=1",
+   "tool": "list_elevenlabs_voices",
+   "variant": null,
+   "args": {},
+   "target": 1,
+   "behaviour": "http401-then-stalled-headers",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/v1/elevenlabs/voices",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1554,
+     "at": 1797557682249
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": true,
+    "content": [
+     {
+      "type": "text",
+      "text": "List ElevenLabs voices error: PageBolt API error (401): Invalid API key."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 24,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/v1/elevenlabs/voices",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1539,
+     "at": 1797557682235
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": true,
+    "content": [
+     {
+      "type": "text",
+      "text": "List ElevenLabs voices error: PageBolt API error (401): Invalid API key."
+     },
+     {
+      "type": "text",
+      "text": "How to fix: PageBolt did not accept the API key (HTTP 401). Set PAGEBOLT_API_KEY in this MCP server's environment (the \"env\" block of your MCP client config) to a valid key from <STUB>/settings#api-keys, then restart the MCP server."
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 29,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "DOCUMENTED",
+  "rules": [
+   "GUIDANCE"
+  ]
+ },
+ {
+  "s": {
+   "name": "check_usage req#1 normal none id=1",
+   "tool": "check_usage",
+   "variant": null,
+   "args": {},
+   "target": 1,
+   "behaviour": "normal",
+   "mode": "none",
+   "id": 1
+  },
+  "b": {
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/v1/usage",
+     "hash": "e3b0c44298fc1c14",
+     "t": 876,
+     "at": 1797557682868
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "text",
+      "text": "PageBolt Usage\n  Plan:      starter\n  Used:      42 / 5,000 requests\n  Remaining: 4,958\n  Usage:     1%"
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 24,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "h": {
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/v1/usage",
+     "hash": "e3b0c44298fc1c14",
+     "t": 1017,
+     "at": 1797557683010
+    }
+   ],
+   "outcome": {
+    "kind": "result",
+    "isError": false,
+    "content": [
+     {
+      "type": "text",
+      "text": "PageBolt Usage\n  Plan:      starter\n  Used:      42 / 5,000 requests\n  Remaining: 4,958\n  Usage:     1%"
+     }
+    ]
+   },
+   "files": [],
+   "triggeredAt": null,
+   "exit": {
+    "code": 0,
+    "signal": null
+   },
+   "exitMs": 29,
+   "notes": [],
+   "messagesAfterTrigger": 0,
+   "openAfterAnswer": [],
+   "answeredBeforeTrigger": false,
+   "stderr": ""
+  },
+  "status": "SAME",
+  "rules": []
+ }
+]

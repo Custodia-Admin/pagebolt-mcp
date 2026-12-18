@@ -5,6 +5,44 @@ All notable changes to the PageBolt MCP server are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Differences for existing callers
+
+Compared with 1.17.1 over real stdio (differential harness, `npm run test:differential`), an existing call behaves differently in exactly three ways:
+
+1. **Error guidance**: an error result whose final PageBolt HTTP status is 401, 402, 403, 429 or 500-599 (no server hint, not an ElevenLabs refusal) gets one extra trailing `How to fix: ...` text item. The original error text is unchanged and stays first.
+2. **Cancellation is honoured**: after `notifications/cancelled` (any request id, including `0` and `""`) the call stops at once: no further PageBolt request, no file written, no answer. 1.17.1 ignored the cancel and kept working (and for ids `0` / `""` still answered). A video job PageBolt already accepted keeps rendering server-side.
+3. **An accepted video is never submitted twice**: when `record_video` (async) gets a 2xx for its enqueue but the answer then fails (the body is cut off, or has no job id), 1.17.1 fell back to a synchronous render: a second POST and a second billable video. Now that one POST is all that is sent, and the result is an error saying PageBolt accepted the request and nothing was resent.
+
+Everything else an existing caller sees is unchanged: tool names, parameters, defaults, `content` results, the HTTP requests sent (including 1.17.1's retries and fallbacks after a refusal or no response), timing (one 120 s request-to-headers deadline, nothing after the headers) and message sizes (stdio messages of any size). New metadata (titles, annotations, `outputSchema` / `structuredContent`, progress for clients that ask, the real version in `user-agent`) is additive.
+
+### Added
+
+- **MCP SDK 1.32** (`registerTool` / `registerPrompt` / `registerResource`): human **titles** on every tool, prompt and the API-docs resource; `title` and `websiteUrl` in the server info.
+- **Tool annotations** on all 19 tools (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); rationale table in the README.
+- **Structured output**: an `outputSchema` and `structuredContent` on every tool, alongside the unchanged text/image content. `PAGEBOLT_MCP_STRUCTURED=0` turns it off.
+- **Progress notifications** for clients that send a `progressToken`: per-poll progress for `record_video` jobs, and a keep-alive every 5 s for any tool waiting on PageBolt.
+- **Cancellation**: a cancelled call aborts its PageBolt request (also while its body is arriving) and stops polling immediately (a cancelled video render still finishes server-side; there is no job-cancel endpoint yet).
+- **Fix-it guidance on API errors**: HTTP 401/402/403/429/5xx error results get one extra `How to fix: ...` text item (key setup, upgrade/top-up link, Retry-After). The original error text is unchanged and stays first.
+
+### Changed
+
+- Server instructions are about 64% shorter (13.8k → 5.0k characters): duplicated tables and parameter lists were removed; the cross-tool guidance stayed. Several tool descriptions were tightened.
+- The server reports its real version (from `package.json`) in `initialize` and in its `user-agent` (previously hardcoded `1.16.0` / `1.16.1`).
+
+### Fixed
+
+- SDK 1.27+ closes its stdio transport above 10 MiB; this server keeps its own stdio transport so messages of any size are read, as in 1.17.1.
+- stdin EOF drains (requests already received finish and are answered, then the process exits 0), as in 1.17.1; a closed stdout (EPIPE) no longer crashes the process.
+- Responses nobody will read (a discarded 503 before its retry, a body left unread when the call ends, a cancelled download) are closed instead of holding the connection open.
+
+### Internal
+
+- Tests: golden compatibility fixtures recorded on 1.17.1, input-schema compatibility, structured-output validation (AJV), progress/cancellation, error guidance, release-metadata agreement, schema lint, and a facts check on the shortened descriptions.
+- Differential harness (`npm run test:differential`, needs a 1.17.1 checkout): base and this server over real stdio against one scripted API stub; every difference must match an exact row of `scripts/differential/rules.mjs`. Its classifier has an in-memory mutation test in `npm test`.
+- CI: `.github/workflows/test.yml` runs `npm ci && npm test` on Node 20 and 22 for pull requests and pushes to `main`.
+
 ## [1.17.1]
 
 ### Changed

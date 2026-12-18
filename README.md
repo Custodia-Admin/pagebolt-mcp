@@ -422,12 +422,44 @@ The full PageBolt API reference as a text resource. AI agents that support MCP r
 
 ---
 
+## Protocol features
+
+Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `registerResource`). Existing callers see the same tool names, parameters, defaults and `content` as before; everything below is additive.
+
+- **Titles** on every tool, prompt and the resource, for client UIs.
+- **Tool annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), all four set explicitly and conservatively: a hint only promises what holds for every call the tool accepts. Request metering is not counted as a change to your environment; costs are stated in the descriptions.
+
+  | Tools | read-only | destructive | idempotent | open world | Why |
+  |---|---|---|---|---|---|
+  | `take_screenshot`, `inspect_page`, `observe_page`, `visual_diff` | no | yes | no | yes | Capture or read a page, but `take_screenshot`, `inspect_page` and `visual_diff` accept your JavaScript (`injectJs`) and/or a `click` on the target first, and with `session_id` these tools (including `observe_page`) navigate a persistent session away from its current page. |
+  | `create_og_image` | no | yes | no | yes | Renders a template or your `html` in a disposable browser; scripts in your HTML run there and can make requests (as can `logo` / `bgImage` URLs). No target site, cookies or session. |
+  | `list_devices`, `check_usage`, `list_jobs`, `get_job`, `list_sessions` | yes | no | yes | no | Account / catalogue lookups on PageBolt only. |
+  | `list_elevenlabs_voices` | yes | no | yes | yes | Reads the user's ElevenLabs account. |
+  | `generate_pdf` | no | yes | no | yes | Writes `saveTo` (default `./output.pdf`) and overwrites an existing file; renders your `url` or `html`, and scripts in your HTML run and can make requests. |
+  | `run_sequence` | no | yes | no | yes | Clicks, fills and runs scripts on the target site (can submit forms). |
+  | `record_video` | no | yes | no | yes | As `run_sequence`, plus a new hosted video per call and a local file write (overwrites). |
+  | `act_on_page` | no | yes | no | yes | An agent picks the actions on the target site. |
+  | `export_sequence`, `import_agent_trace` | no | no | no | no | Can add a Saved Automation (`save`); never deletes. |
+  | `create_session` | no | no | no | no | Opens a new browser session per call. |
+  | `destroy_session` | no | yes | yes | no | Closes a session; a second call has no further effect. |
+
+- **Structured output**: every tool declares an `outputSchema` and returns `structuredContent` next to the unchanged text/image `content`, e.g. `check_usage` → `{ plan, usage: { current, limit, remaining }, percent_used }`, `record_video` → `{ delivery: "inline" | "hosted" | "pending", job_id, saved_path, url, duration_ms, ... }`. Fields copied from the REST API keep their API names (`size_bytes`, `pageType`, `elementIds`, ...), every field is optional (present when the API returned it), and no base64 payloads are duplicated into it. Objects built from page text (`observe_page`, `inspect_page`, `act_on_page`) carry an `untrusted_content` notice. Set `PAGEBOLT_MCP_STRUCTURED=0` to turn output schemas and `structuredContent` off (smaller `tools/list`, or for clients that mishandle them).
+- **Progress**: when the client sends a `progressToken`, `record_video` reports every job poll (`Job job_123: processing (14s elapsed, timeout 240s)`) and every tool sends a keep-alive notification every 5 s while the call runs, so clients that reset their timeout on progress don't give up on long renders.
+- **Cancellation**: `notifications/cancelled` (any request id, including `0` and `""`) aborts the in-flight PageBolt request, also while its response body is arriving, and stops job polling at once; nothing is retried and no file is written after a cancel. PageBolt has no job-cancel endpoint yet, so a cancelled `record_video` render keeps running server-side and is charged if it succeeds (check it with `get_job`).
+- **Actionable errors**: for PageBolt HTTP 401, 402, 403, 429 and 5xx errors the error text is unchanged and one extra `How to fix: ...` text item follows it: where to set `PAGEBOLT_API_KEY`, the upgrade / top-up URL the server returned, how long to wait (`Retry-After`), and that the call was already retried once. It never contains your key.
+- **No double billing**: once PageBolt has accepted a request (any 2xx), the same tool call never sends another POST, whatever happens to the answer. So an async `record_video` whose enqueue answer is cut off or has no job id is not re-sent as a synchronous render (1.17.1 did that: two videos); you get an error saying nothing was resent; check `list_jobs` before trying again.
+- **Timing and message size as in 1.17.1**: one 120 s deadline per request, up to the response headers; response bodies and downloads take as long as they need. stdio messages of any size are read.
+
+---
+
 ## Configuration
 
 | Environment Variable | Required | Default | Description |
 |---------------------|----------|---------|-------------|
 | `PAGEBOLT_API_KEY` | **Yes** | — | Your PageBolt API key ([get one free](https://pagebolt.dev)) |
 | `PAGEBOLT_BASE_URL` | No | `https://pagebolt.dev` | API base URL |
+| `ELEVENLABS_API_KEY` | No | — | The user's own ElevenLabs key for `audioGuide.provider: "elevenlabs"` and `list_elevenlabs_voices`; sent only as a header, never stored by PageBolt |
+| `PAGEBOLT_MCP_STRUCTURED` | No | `1` | `0` turns off output schemas and `structuredContent` |
 
 ---
 
