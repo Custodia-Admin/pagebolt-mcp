@@ -73,6 +73,22 @@ const buildSteps = build ? steps(build) : [];
 const publishSteps = publish ? steps(publish) : [];
 const byName = (list, name) => list.find((s) => s.name === name);
 
+test('publication triggers are published releases and explicit next-only dispatches, never merges', () => {
+  const triggers = topLevel('on');
+  assert.deepEqual(triggers.filter((l) => /^  \S/.test(l)), ['  release:', '  workflow_dispatch:']);
+  assert.ok(triggers.includes('    types: [published]'));
+  const input = (key) => {
+    const i = LINES.indexOf(`      ${key}:`);
+    assert.ok(i >= 0, `missing dispatch input ${key}`);
+    return block(i).map((l) => l.trim());
+  };
+  for (const key of ['expected_sha256', 'dist_tag']) assert.ok(input(key).includes('required: true'));
+  assert.ok(input('expected_sha256').includes('type: string'));
+  assert.ok(input('dist_tag').includes('type: choice'));
+  assert.ok(input('dist_tag').includes('options: [next]'));
+  for (const step of [...buildSteps, ...publishSteps]) assert.doesNotMatch(step.run || '', /\$\{\{/);
+});
+
 test('workflow-level permissions grant nothing', () => {
   const perms = LINES.find((l) => l.startsWith('permissions:'));
   assert.equal(perms && perms.replace(/\s+#.*$/, '').trim(), 'permissions: {}');
@@ -108,13 +124,18 @@ test('publish job runs no checkout, no install of the package, no tests', () => 
       assert.match(m[0], /^npm install -g npm@\d+\.\d+\.\d+ --ignore-scripts$/, 'only a pinned npm self-update without scripts');
     }
   }
-  const pub = publishSteps.find((s) => /npm publish/.test(s.run || ''));
-  assert.ok(pub, 'a publish step exists');
-  assert.match(pub.run, /^npm publish "\$RUNNER_TEMP\/pkg\/\$TARBALL" --access public --provenance --ignore-scripts$/);
-  const order = (pred) => publishSteps.findIndex(pred);
-  const dl = order((s) => (s.uses || '').startsWith('actions/download-artifact@'));
-  const verify = order((s) => /sha256sum -c/.test(s.run || ''));
-  assert.ok(dl >= 0 && verify > dl && order((s) => s === pub) > verify, 'download, then verify sha256, then publish');
+  const pubs = publishSteps.filter((s) => /npm publish/.test(s.run || ''));
+  assert.equal(pubs.length, 2);
+  const command = 'npm publish "$RUNNER_TEMP/pkg/$TARBALL" --access public --provenance --ignore-scripts';
+  const dl = publishSteps.findIndex((s) => (s.uses || '').startsWith('actions/download-artifact@'));
+  const verify = publishSteps.findIndex((s) => /sha256sum -c/.test(s.run || ''));
+  assert.ok(dl >= 0 && verify > dl);
+  for (const [event, suffix] of [['release', ''], ['workflow_dispatch', ' --tag next']]) {
+    const pub = pubs.find((s) => s.text.split('\n').includes(`        if: github.event_name == '${event}'`));
+    assert.ok(pub && publishSteps.indexOf(pub) > verify, `verify before ${event} publication`);
+    assert.equal(pub.run, command + suffix);
+    assert.ok(pub.text.includes('TARBALL: ${{ needs.build.outputs.tarball }}'));
+  }
 });
 
 test('every action is pinned to a full commit SHA', () => {
@@ -133,6 +154,26 @@ function runStep(step, env, cwd = ROOT) {
   fs.rmSync(tmp, { recursive: true, force: true });
   return r;
 }
+
+test('dispatch requires the reviewed SHA and next on main before artifact upload', () => {
+  const guard = byName(buildSteps, 'Verify reviewed candidate');
+  assert.ok(guard);
+  const index = buildSteps.indexOf(guard);
+  assert.ok(index > buildSteps.findIndex((s) => s.id === 'pack'));
+  assert.ok(index < buildSteps.findIndex((s) => s.uses?.startsWith('actions/upload-artifact@')));
+  assert.ok(guard.text.split('\n').includes("        if: github.event_name == 'workflow_dispatch'"));
+  assert.ok(guard.text.includes('EXPECTED_SHA256: ${{ inputs.expected_sha256 }}'));
+  assert.ok(guard.text.includes('SHA256: ${{ steps.pack.outputs.sha256 }}'));
+  assert.ok(guard.text.includes('DIST_TAG: ${{ inputs.dist_tag }}'));
+  const digest = 'abcdef01'.repeat(8);
+  const env = { GITHUB_REF: 'refs/heads/main', SHA256: digest, EXPECTED_SHA256: digest, DIST_TAG: 'next' };
+  assert.equal(runStep(guard, env).status, 0);
+  for (const change of [
+    { EXPECTED_SHA256: '' }, { EXPECTED_SHA256: '0'.repeat(64) }, { EXPECTED_SHA256: `${digest}\n` },
+    { SHA256: 'short', EXPECTED_SHA256: 'short' }, { DIST_TAG: 'latest' }, { DIST_TAG: '' },
+    { GITHUB_REF: 'refs/heads/other' }, { GITHUB_REF: 'refs/tags/main' },
+  ]) assert.equal(runStep(guard, { ...env, ...change }).status, 1, JSON.stringify(change));
+});
 
 test('replay: pack, tested-tree check, publish-side sha256 check (and tamper cases)', () => {
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-pub-replay-'));
