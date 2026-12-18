@@ -352,11 +352,34 @@ function guardBody(res, { signal, release, ctx, endpoint, method, accepted = fal
 // for ElevenLabs refusals (those are about the user's ElevenLabs key, not PageBolt's).
 const GUIDANCE_PREFIX = 'How to fix: ';
 
+// Best-effort: only string / number fields of the error body are read, nothing
+// is converted from an object (no toString / valueOf call), and a field it
+// would read that has any other type means no guidance at all (the caller then
+// returns the original error result unchanged).
+const MALFORMED = Symbol('malformed');
+/** A string, a finite number, or undefined (absent / null); MALFORMED otherwise. */
+function plainField(api, name) {
+  const v = Object.prototype.hasOwnProperty.call(api, name) ? api[name] : undefined;
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) return v;
+  return MALFORMED;
+}
+/** A positive number from a number or a numeric string, else null. */
+function positiveNumber(v) {
+  if (typeof v === 'number') return v > 0 ? v : null;
+  if (typeof v === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(v)) return Number(v) > 0 ? Number(v) : null;
+  return null;
+}
+
 function apiErrorGuidance(err) {
   if (!err || typeof err.status !== 'number') return null;
-  const api = err.api || {};
+  const api = err.api && typeof err.api === 'object' ? err.api : {};
   if (api.hint) return null;
-  if (String(api.code || '').startsWith('elevenlabs_') || api.provider === 'elevenlabs') return null;
+  const code = plainField(api, 'code');
+  const limitField = plainField(api, 'limit');
+  const retryAfterField = plainField(api, 'retryAfterMs');
+  if (code === MALFORMED || limitField === MALFORMED || retryAfterField === MALFORMED) return null;
+  if ((typeof code === 'string' && code.startsWith('elevenlabs_')) || api.provider === 'elevenlabs') return null;
   const httpUrl = (u) => (typeof u === 'string' && /^https?:\/\//.test(u) ? u : null);
   const billing = httpUrl(api.upgrade_url) || httpUrl(api.checkout_url) || `${BASE_URL}/settings#billing`;
   const s = err.status;
@@ -370,16 +393,44 @@ function apiErrorGuidance(err) {
     return `${GUIDANCE_PREFIX}this account's plan or key scope does not include this feature (HTTP 403). Check the plan requirement in the tool description (e.g. Starter+ for sessions, act_on_page, webm/gif video), verify the account email in the dashboard, or upgrade at ${billing}.`;
   }
   if (s === 429) {
-    const header = parseInt(err.retryAfterHeader, 10);
-    const secs = header > 0 ? header : (Number(api.retryAfterMs) > 0 ? Math.ceil(Number(api.retryAfterMs) / 1000) : null);
+    const header = typeof err.retryAfterHeader === 'string' ? parseInt(err.retryAfterHeader, 10) : NaN;
+    const retryAfterMs = positiveNumber(retryAfterField);
+    const secs = header > 0 ? header : (retryAfterMs ? Math.ceil(retryAfterMs / 1000) : null);
     const wait = secs ? `Wait ${secs}s` : 'Wait about a minute';
-    const limit = Number(api.limit) > 0 ? ` (plan limit: ${api.limit} requests/minute)` : '';
+    const planLimit = positiveNumber(limitField);
+    const limit = planLimit ? ` (plan limit: ${planLimit} requests/minute)` : '';
     return `${GUIDANCE_PREFIX}rate limited (HTTP 429)${limit}; this call was already retried once. ${wait} before calling again, or upgrade for a higher limit at ${billing}.`;
   }
   if (s >= 500 && s <= 599) {
     return `${GUIDANCE_PREFIX}PageBolt had a server-side error (HTTP ${s}); this call was already retried once. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
   }
   return null;
+}
+
+// The official MCP SDK stdio client (1.30+) reads at most 10,485,760 bytes per
+// message (STDIO_DEFAULT_MAX_BUFFER_SIZE, newline included) and closes the
+// connection above it, losing the answer. Guidance is left out whenever the
+// serialized JSON-RPC response with it would come within GUIDANCE_WIRE_MARGIN
+// of that limit, so an error answer 1.17.1 delivered is never pushed over.
+const CLIENT_MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
+const GUIDANCE_WIRE_MARGIN = 64 * 1024;
+
+/** Bytes of the JSON-RPC line the SDK writes for this result (JSON + newline). */
+function responseWireBytes(result, requestId) {
+  return Buffer.byteLength(JSON.stringify({ result, jsonrpc: '2.0', id: requestId ?? 0 })) + 1;
+}
+
+/** `result` plus the guidance item, or `result` itself when guidance does not apply or would not fit. */
+function withGuidance(result, err, requestId) {
+  try {
+    const guidance = apiErrorGuidance(err);
+    if (!guidance) return result;
+    const next = { ...result, content: [...result.content, { type: 'text', text: guidance }] };
+    if (responseWireBytes(next, requestId) > CLIENT_MAX_MESSAGE_BYTES - GUIDANCE_WIRE_MARGIN) return result;
+    return next;
+  } catch {
+    return result;
+  }
 }
 
 // ─── MIME type helper ────────────────────────────────────────────
@@ -924,11 +975,7 @@ async function runTool(name, handler, args, extra) {
     try {
       let result = await handler(args, extra);
       if (!result || !Array.isArray(result.content)) return result;
-      if (result.isError) {
-        const guidance = apiErrorGuidance(ctx.lastApiError);
-        if (guidance) result = { ...result, content: [...result.content, { type: 'text', text: guidance }] };
-        return result;
-      }
+      if (result.isError) return withGuidance(result, ctx.lastApiError, extra && extra.requestId);
       if (structured) {
         const last = (prefix) => {
           for (let i = ctx.responses.length - 1; i >= 0; i--) {
@@ -1013,11 +1060,11 @@ function createConfiguredServer() {
 }
 
 /**
- * SDK >= 1.27 reformats input-validation errors ("... at steps"). Callers saw
+ * SDK >= 1.30 reformats input-validation errors ("... at steps"). Callers saw
  * SDK 1.26's text (the zod issue list as JSON) until now, so rebuild exactly
  * that message. Falls back to the SDK's own error if anything is unexpected.
  *
- * SDK >= 1.27 also treats an OMITTED `arguments` member as {} (1.26 validated
+ * SDK >= 1.32 also treats an OMITTED `arguments` member as {} (1.26 validated
  * the missing value itself and refused the call on every tool). Without this,
  * a bare tools/call would now run tools whose inputs are all optional (e.g.
  * POST /api/v1/sessions, POST /api/v1/og-image). Keep the 1.26 refusal: parse
@@ -1050,7 +1097,7 @@ function keepLegacyValidationErrors(srv) {
 /**
  * prompts/get, same idea as keepLegacyValidationErrors: SDK 1.26 parsed the
  * `arguments` as sent (an omitted member is refused) and reported the zod
- * issue list as JSON; SDK >= 1.27 parses `arguments ?? {}` and reformats the
+ * issue list as JSON; SDK >= 1.32 parses `arguments ?? {}` and >= 1.30 reformats the
  * issues ("Required at url"). Validate first exactly as 1.26 did and throw its
  * error; valid arguments go on to the SDK's own handler unchanged. A request
  * the protocol schema itself refuses (e.g. a non-string argument value) goes
@@ -3014,7 +3061,7 @@ export function createSandboxServer() {
 
 // ─── Start ──────────────────────────────────────────────────────
 async function main() {
-  // Not the SDK's StdioServerTransport: SDK >= 1.27 closes it once an incoming
+  // Not the SDK's StdioServerTransport: SDK >= 1.30 closes it once an incoming
   // message passes 10 MiB, while 1.17.1 (SDK 1.26) read messages of any size.
   // src/stdio-transport.mjs has no size limit, drains on stdin EOF and
   // survives EPIPE (see there).

@@ -2,7 +2,7 @@
 //
 // Same wire format and the same message-size behaviour as base 31fb519's SDK
 // 1.26 StdioServerTransport: one JSON-RPC message per line on stdin/stdout,
-// messages of ANY size are read (SDK >= 1.27 instead closes the whole
+// messages of ANY size are read (SDK >= 1.30 instead closes the whole
 // transport once its read buffer passes 10 MiB, so one big inline-HTML request
 // silenced the server). A line that is not a valid JSON-RPC message is
 // reported via onerror and skipped, as on 1.26. Chunks are kept in a list and
