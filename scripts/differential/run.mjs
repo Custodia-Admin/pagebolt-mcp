@@ -27,19 +27,22 @@
 // Then classify.mjs (pure) decides SAME, DOCUMENTED (one EXACT row of the
 // table in rules.mjs, which states the complete HEAD result), DIFF, INVARIANT
 // (HEAD broke a rule no row waives: its non-GET requests must be a prefix of
-// base's; at stdin EOF it answers, exits and closes responses whenever base
-// did; it exits with code 0 and no signal) or INVALID (the scripted trigger
-// never happened on base, so the scenario proved nothing). A cancel is not
-// acted on (as on base): cancel@* scenarios must be SAME. A first-pass
-// failure is kept even if a re-run passes (the re-runs are reported as
-// evidence only).
+// base's; after a cancel no request past the target, no file and no answer;
+// at stdin EOF it answers the call in flight and exits with code 0, no
+// signal; no response left connected) or INVALID (the scripted trigger never
+// happened on base, so the scenario proved nothing). A cancelled target's
+// answer is held until the server closes it (max 1 s real), so the CANCEL
+// rule is exact. A first-pass failure is kept even if a re-run passes (the
+// re-runs are reported as evidence only).
 //
 // Options: --quick (ids 1 and '' only), --filter <regex on scenario name>,
 //   --concurrency N (default 8), --sizes-only, --no-sizes,
 //   --report <md path> (default .notes/differential-matrix.md),
 //   --json <path> (default .notes/differential-results.json),
 //   --record-fixture <path> (write the full base/HEAD records of every row run,
-//   e.g. for test/fixtures/differential-rows.json)
+//   e.g. for test/fixtures/differential-rows.json),
+//   --preload <module> (or PAGEBOLT_DIFF_PRELOAD): one more `--import` for BOTH
+//   servers, e.g. a module that installs node-fetch 3 as the global fetch)
 // Exit code 1 when any DIFF, INVARIANT or INVALID is found.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -49,8 +52,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { RULES, BEHAVIOURS, MODES, ROLES, targetBodyAwaited } from './rules.mjs';
+import { RULES, BEHAVIOURS, REDIRECT_202, MODES, ROLES, targetBodyAwaited } from './rules.mjs';
 import { classify, classifySize, reqKey } from './classify.mjs';
+
+const ALL_BEHAVIOURS = [...BEHAVIOURS, ...REDIRECT_202.keys()];
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -65,6 +70,8 @@ const flag = (name) => argv.includes(name);
 const BASE_DIR = resolve(opt('--base', process.env.PAGEBOLT_DIFF_BASE || process.env.BASE_DIR || ''));
 const QUICK = flag('--quick');
 const FILTER = opt('--filter', null) ? new RegExp(opt('--filter')) : null;
+const PRELOAD = opt('--preload', process.env.PAGEBOLT_DIFF_PRELOAD || null);
+const PRELOAD_ARGS = PRELOAD ? ['--import', pathToFileURL(resolve(PRELOAD)).href] : [];
 const CONCURRENCY = Number(opt('--concurrency', 8));
 const REPORT = resolve(ROOT, opt('--report', '.notes/differential-matrix.md'));
 const JSON_OUT = resolve(ROOT, opt('--json', '.notes/differential-results.json'));
@@ -199,9 +206,10 @@ function buildMatrix() {
   const out = [];
   for (const t of TOOLS) {
     for (const target of t.targets || [1]) {
-      for (const behaviour of BEHAVIOURS) {
+      const role = ROLES[`${t.tool}${t.variant ? `[${t.variant}]` : ''}`][target];
+      for (const behaviour of ALL_BEHAVIOURS) {
         for (const mode of MODES) {
-          const role = ROLES[`${t.tool}${t.variant ? `[${t.variant}]` : ''}`][target];
+          if (REDIRECT_202.has(behaviour) && (role !== 'enqueue POST' || mode !== 'none')) continue;
           if (mode.endsWith('@body') && !targetBodyAwaited(role, behaviour)) continue;
           for (const id of IDS) {
             const name = `${t.tool}${t.variant ? `[${t.variant}]` : ''} req#${target} ${behaviour} ${mode} id=${idLabel(id)}`;
@@ -255,6 +263,13 @@ async function startStub(scn, trigger) {
       if (idx === scn.target) behaviour = 'http401';
       else if (idx === scn.target + 1) behaviour = 'stalled-headers';
     }
+    const redirect = REDIRECT_202.get(scn.behaviour);
+    if (redirect && isTarget) {
+      res.writeHead(redirect, { location: '/api/v1/video/' });
+      res.end();
+      return;
+    }
+    if (redirect && req.url === '/api/v1/video/') behaviour = 'accepted-no-job-id';
     // 303 See Other on the target; the GET it leads to answers 503 + Retry-After.
     if (scn.behaviour === 'see-other-then-503' && req.url.startsWith('/see-other/')) behaviour = 'http503-retry-after';
     // 303 See Other on the target; the GET it leads to answers 200 with a JSON
@@ -320,7 +335,7 @@ const sleepReal = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── one server process ───────────────────────────────────────────────────
 function spawnImpl(entry, stubUrl, cwd) {
-  const child = spawn(process.execPath, ['--import', TIMEWARP_URL, entry], {
+  const child = spawn(process.execPath, ['--import', TIMEWARP_URL, ...PRELOAD_ARGS, entry], {
     cwd,
     env: {
       PATH: process.env.PATH,
@@ -567,12 +582,13 @@ function mdReport(rows, sizeRows, started) {
   const count = (pred) => all.filter(pred).length;
   const lines = [];
   lines.push(`# Differential matrix: ${BASE_LABEL} vs HEAD over real stdio`);
+  if (PRELOAD) lines.push('', `Both servers preloaded with \`${PRELOAD}\`.`);
   lines.push('');
   lines.push(`Generated by \`npm run test:differential\` (scripts/differential/run.mjs) at HEAD ${process.env.PAGEBOLT_DIFF_HEAD || ''}; ${new Date(started).toISOString()}; ${((Date.now() - started) / 1000).toFixed(0)} s; timers x${K} in both servers. Base verified: ${BASE_LABEL.startsWith('npm') ? `src/index.mjs sha256 ${PUBLISHED_SRC_SHA256.slice(0, 16)}... (npm tarball 1.17.1)` : `commit ${BASE_COMMIT}, src/index.mjs sha256 ${BASE_SRC_SHA256.slice(0, 16)}..., SDK 1.26.0`}.`);
   lines.push('');
   lines.push(`Scenarios: **${all.length}** (${rows.length} tool-call scenarios + ${sizeRows.length} message-size scenarios). SAME **${count((r) => r.c.status === 'SAME')}**, DOCUMENTED **${count((r) => r.c.status === 'DOCUMENTED')}**, DIFF **${count((r) => r.c.status.startsWith('DIFF'))}**, INVARIANT **${count((r) => r.c.status === 'INVARIANT' || r.c.status === 'DIFF+INVARIANT')}**, INVALID **${count((r) => r.c.status === 'INVALID')}**. Every first-pass failure counts, even when a re-run passes (re-runs are listed as evidence).`);
   lines.push('');
-  lines.push('Dimensions: 21 tool variants (record_video async / sync / async+download) x target request (1st; for record_video async also the poll and the download) x behaviour {' + BEHAVIOURS.join(', ') + '} x mode {' + MODES.join(', ') + '} (@body only where the answer has a body) x request id {' + IDS.map(idLabel).join(', ') + '}; plus message sizes.');
+  lines.push('Dimensions: 21 tool variants (record_video async / sync / async+download) x target request (1st; for record_video async also the poll and the download) x behaviour {' + BEHAVIOURS.join(', ') + '} x mode {' + MODES.join(', ') + '} (@body only where the answer has a body) x request id {' + IDS.map(idLabel).join(', ') + '}; plus async enqueue redirects ending in 202 without a job ID (mode none) and message sizes.');
   lines.push('');
   lines.push('## Documented differences (exact rows: scripts/differential/rules.mjs)');
   for (const [k, v] of Object.entries(RULES)) lines.push(`- **${k}** (${count((r) => r.c.rules.includes(k))} scenarios): ${v}`);
@@ -590,7 +606,7 @@ function mdReport(rows, sizeRows, started) {
   lines.push('');
   lines.push(`| behaviour | ${MODES.join(' | ')} |`);
   lines.push(`|---|${MODES.map(() => '---').join('|')}|`);
-  for (const b of BEHAVIOURS) {
+  for (const b of ALL_BEHAVIOURS) {
     const cells = MODES.map((m) => {
       const rs = rows.filter((r) => r.s.behaviour === b && r.s.mode === m);
       if (!rs.length) return '-';
@@ -617,7 +633,7 @@ function mdReport(rows, sizeRows, started) {
   lines.push('|---|---|---|---|---|---|');
   const firstId = IDS[0];
   const focus = rows.filter((r) => r.s.mode === 'none' && r.s.id === firstId && (
-    r.s.behaviour === 'see-other-then-503'
+    REDIRECT_202.has(r.s.behaviour) || r.s.behaviour === 'see-other-then-503' || r.s.behaviour === 'see-other-then-200'
     || (r.s.tool === 'record_video' && r.s.target === 1 && /^(http429|http429-retry-after|accepted-no-job-id|stalled-body|slow-body|http500-always)$/.test(r.s.behaviour))
     || r.s.behaviour === 'http503-stalled-body'
     || (r.s.name.startsWith('record_video[async+download] req#3') && /^(stalled-body|slow-body|stalled-headers|http503-stalled-body)$/.test(r.s.behaviour))));
@@ -645,7 +661,7 @@ async function main() {
   checkBase();
   const started = Date.now();
   const matrix = SIZES_ONLY ? [] : buildMatrix();
-  console.error(`differential: ${matrix.length} tool-call scenarios, concurrency ${CONCURRENCY}, base ${BASE_DIR}, head ${IMPLS.head}`);
+  console.error(`differential: ${matrix.length} tool-call scenarios, concurrency ${CONCURRENCY}, base ${BASE_DIR}, head ${IMPLS.head}${PRELOAD ? `, preload ${PRELOAD}` : ''}`);
   const runPair = async (s) => {
     const [b, h] = await Promise.all([runImpl('base', s), runImpl('head', s)]);
     return { s, b, h, c: classify(s, b, h, { limitMs: LIMIT_MS }) };

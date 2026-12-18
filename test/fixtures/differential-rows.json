@@ -18,8 +18,8 @@
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 177,
-     "at": 1797567213304
+     "t": 184,
+     "at": 1797567548204
     }
    ],
    "outcome": {
@@ -43,7 +43,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 6,
+   "exitMs": 10,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -56,8 +56,8 @@
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 159,
-     "at": 1797567213287
+     "t": 154,
+     "at": 1797567548175
     }
    ],
    "outcome": {
@@ -81,7 +81,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 6,
+   "exitMs": 11,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -110,15 +110,15 @@
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 171,
-     "at": 1797567213299
+     "t": 187,
+     "at": 1797567548208
     },
     {
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 188,
-     "at": 1797567213316
+     "t": 209,
+     "at": 1797567548230
     }
    ],
    "outcome": {
@@ -137,7 +137,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 13,
+   "exitMs": 8,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -150,15 +150,15 @@
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 152,
-     "at": 1797567213280
+     "t": 186,
+     "at": 1797567548207
     },
     {
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 169,
-     "at": 1797567213297
+     "t": 208,
+     "at": 1797567548229
     }
    ],
    "outcome": {
@@ -212,15 +212,15 @@
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 153,
-     "at": 1797567213281
+     "t": 167,
+     "at": 1797567548188
     },
     {
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 170,
-     "at": 1797567213298
+     "t": 186,
+     "at": 1797567548207
     }
    ],
    "outcome": {
@@ -244,7 +244,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 10,
+   "exitMs": 15,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -257,15 +257,15 @@
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 157,
-     "at": 1797567213285
+     "t": 183,
+     "at": 1797567548204
     },
     {
      "method": "POST",
      "path": "/api/v1/screenshot",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 174,
-     "at": 1797567213302
+     "t": 203,
+     "at": 1797567548224
     }
    ],
    "outcome": {
@@ -289,7 +289,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 7,
+   "exitMs": 14,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -318,8 +318,8 @@
      "method": "POST",
      "path": "/api/v1/pdf",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 155,
-     "at": 1797567213283
+     "t": 186,
+     "at": 1797567548207
     }
    ],
    "outcome": {
@@ -344,7 +344,7 @@
     {
      "name": "output.pdf",
      "hash": "932d2676c1e461ba",
-     "mtime": 1797567213286.3215
+     "mtime": 1797567548211.8486
     }
    ],
    "triggeredAt": null,
@@ -352,7 +352,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 8,
+   "exitMs": 12,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -365,8 +365,8 @@
      "method": "POST",
      "path": "/api/v1/pdf",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 136,
-     "at": 1797567213264
+     "t": 204,
+     "at": 1797567548225
     }
    ],
    "outcome": {
@@ -391,7 +391,7 @@
     {
      "name": "output.pdf",
      "hash": "932d2676c1e461ba",
-     "mtime": 1797567213269.3213
+     "mtime": 1797567548229.8489
     }
    ],
    "triggeredAt": null,
@@ -399,7 +399,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 8,
+   "exitMs": 17,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -428,8 +428,8 @@
      "method": "POST",
      "path": "/api/v1/pdf",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 145,
-     "at": 1797567213591
+     "t": 201,
+     "at": 1797567548572
     }
    ],
    "outcome": {
@@ -454,20 +454,20 @@
     {
      "name": "output.pdf",
      "hash": "932d2676c1e461ba",
-     "mtime": 1797567214602.3333
+     "mtime": 1797567549576.8591
     }
    ],
-   "triggeredAt": 1797567213592,
+   "triggeredAt": 1797567548572,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 16,
+   "exitMs": 9,
    "notes": [],
    "messagesAfterTrigger": 1,
-   "triggerSentAt": 1797567213592,
+   "triggerSentAt": 1797567548572,
    "heldClosedByServer": false,
-   "releasedAt": 1797567214594,
+   "releasedAt": 1797567549573,
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
@@ -477,51 +477,32 @@
      "method": "POST",
      "path": "/api/v1/pdf",
      "hash": "9b7fa90d8f3fa9ab",
-     "t": 171,
-     "at": 1797567213617
+     "t": 214,
+     "at": 1797567548586
     }
    ],
    "outcome": {
-    "kind": "result",
-    "isError": false,
-    "content": [
-     {
-      "type": "resource",
-      "resource": {
-       "uri": "pagebolt://pdf/output.pdf",
-       "mimeType": "application/pdf",
-       "blob": "JVBERi0xLjQgZmFrZQ=="
-      }
-     },
-     {
-      "type": "text",
-      "text": "PDF generated successfully.\n  File: <CWD>/output.pdf\n  Size: 13 bytes\n  Duration: 5ms"
-     }
-    ]
+    "kind": "none"
    },
-   "files": [
-    {
-     "name": "output.pdf",
-     "hash": "932d2676c1e461ba",
-     "mtime": 1797567214630.3335
-    }
-   ],
-   "triggeredAt": 1797567213618,
+   "files": [],
+   "triggeredAt": 1797567548586,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 14,
+   "exitMs": 10,
    "notes": [],
-   "messagesAfterTrigger": 1,
-   "triggerSentAt": 1797567213618,
-   "heldClosedByServer": false,
-   "releasedAt": 1797567214619,
+   "messagesAfterTrigger": 0,
+   "triggerSentAt": 1797567548586,
+   "heldClosedByServer": true,
+   "releasedAt": 1797567548590,
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
-  "status": "SAME",
-  "rules": []
+  "status": "DOCUMENTED",
+  "rules": [
+   "CANCEL"
+  ]
  },
  {
   "s": {
@@ -551,8 +532,8 @@
      "method": "POST",
      "path": "/api/v1/sequence",
      "hash": "10616ccbe6bafd71",
-     "t": 147,
-     "at": 1797567213608
+     "t": 197,
+     "at": 1797567548588
     }
    ],
    "outcome": {
@@ -580,7 +561,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 7,
+   "exitMs": 9,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -593,8 +574,8 @@
      "method": "POST",
      "path": "/api/v1/sequence",
      "hash": "10616ccbe6bafd71",
-     "t": 207,
-     "at": 1797567213668
+     "t": 243,
+     "at": 1797567548634
     }
    ],
    "outcome": {
@@ -656,22 +637,22 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 155,
-     "at": 1797567213622
+     "t": 168,
+     "at": 1797567548565
     },
     {
      "method": "GET",
      "path": "/see-other-ok/api/v1/video",
      "hash": "e3b0c44298fc1c14",
-     "t": 165,
-     "at": 1797567213632
+     "t": 182,
+     "at": 1797567548579
     },
     {
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "24f0542c719a8dc4",
-     "t": 171,
-     "at": 1797567213638
+     "t": 188,
+     "at": 1797567548585
     }
    ],
    "outcome": {
@@ -696,7 +677,7 @@
     {
      "name": "recording.mp4",
      "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567213639.3247
+     "mtime": 1797567548586.8516
     }
    ],
    "triggeredAt": null,
@@ -717,22 +698,22 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 142,
-     "at": 1797567213609
+     "t": 182,
+     "at": 1797567548579
     },
     {
      "method": "GET",
      "path": "/see-other-ok/api/v1/video",
      "hash": "e3b0c44298fc1c14",
-     "t": 148,
-     "at": 1797567213615
+     "t": 190,
+     "at": 1797567548587
     },
     {
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "24f0542c719a8dc4",
-     "t": 152,
-     "at": 1797567213619
+     "t": 194,
+     "at": 1797567548591
     }
    ],
    "outcome": {
@@ -757,7 +738,7 @@
     {
      "name": "recording.mp4",
      "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567213620.3245
+     "mtime": 1797567548591.8516
     }
    ],
    "triggeredAt": null,
@@ -765,7 +746,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 11,
+   "exitMs": 9,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -799,15 +780,15 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 154,
-     "at": 1797567213637
+     "t": 180,
+     "at": 1797567548582
     },
     {
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "24f0542c719a8dc4",
-     "t": 181,
-     "at": 1797567213664
+     "t": 191,
+     "at": 1797567548593
     }
    ],
    "outcome": {
@@ -832,7 +813,7 @@
     {
      "name": "recording.mp4",
      "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567213669.325
+     "mtime": 1797567548592.8516
     }
    ],
    "triggeredAt": null,
@@ -840,7 +821,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 8,
+   "exitMs": 9,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -853,56 +834,37 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 155,
-     "at": 1797567213638
-    },
-    {
-     "method": "POST",
-     "path": "/api/v1/video",
-     "hash": "24f0542c719a8dc4",
-     "t": 164,
-     "at": 1797567213647
+     "t": 172,
+     "at": 1797567548574
     }
    ],
    "outcome": {
     "kind": "result",
-    "isError": false,
+    "isError": true,
     "content": [
      {
-      "type": "resource",
-      "resource": {
-       "uri": "pagebolt://video/recording.mp4",
-       "mimeType": "video/mp4",
-       "blob": "U1lOQy1WSURFTw=="
-      }
-     },
-     {
       "type": "text",
-      "text": "Video recorded successfully.\n  File:     <CWD>/recording.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 4.0s\n  Frames:   120\n  Steps:    1/1 completed\n  Cost:     3 API requests\n  Remaining: 100 requests"
+      "text": "Video recording error: PageBolt API error: PageBolt accepted the request (HTTP 202) but its answer had no job id. The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again."
      }
     ]
    },
-   "files": [
-    {
-     "name": "recording.mp4",
-     "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567213648.3247
-    }
-   ],
+   "files": [],
    "triggeredAt": null,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 10,
+   "exitMs": 8,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
-  "status": "SAME",
-  "rules": []
+  "status": "DOCUMENTED",
+  "rules": [
+   "ACCEPTED_NO_RESUBMIT"
+  ]
  },
  {
   "s": {
@@ -928,15 +890,15 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 314,
-     "at": 1797567214115
+     "t": 143,
+     "at": 1797567548897
     },
     {
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "24f0542c719a8dc4",
-     "t": 3066,
-     "at": 1797567216867
+     "t": 2678,
+     "at": 1797567551432
     }
    ],
    "outcome": {
@@ -961,19 +923,19 @@
     {
      "name": "recording.mp4",
      "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567216868.3535
+     "mtime": 1797567551432.873
     }
    ],
-   "triggeredAt": 1797567214135,
+   "triggeredAt": 1797567548917,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 2758,
+   "exitMs": 2531,
    "notes": [],
    "messagesAfterTrigger": 1,
-   "triggerSentAt": 1797567214135,
-   "releasedAt": 1797567214166,
+   "triggerSentAt": 1797567548917,
+   "releasedAt": 1797567548948,
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
@@ -983,57 +945,38 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 250,
-     "at": 1797567214051
-    },
-    {
-     "method": "POST",
-     "path": "/api/v1/video",
-     "hash": "24f0542c719a8dc4",
-     "t": 2997,
-     "at": 1797567216798
+     "t": 138,
+     "at": 1797567548892
     }
    ],
    "outcome": {
     "kind": "result",
-    "isError": false,
+    "isError": true,
     "content": [
      {
-      "type": "resource",
-      "resource": {
-       "uri": "pagebolt://video/recording.mp4",
-       "mimeType": "video/mp4",
-       "blob": "U1lOQy1WSURFTw=="
-      }
-     },
-     {
       "type": "text",
-      "text": "Video recorded successfully.\n  File:     <CWD>/recording.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 4.0s\n  Frames:   120\n  Steps:    1/1 completed\n  Cost:     3 API requests\n  Remaining: 100 requests"
+      "text": "Video recording error: PageBolt API error: PageBolt accepted the request (HTTP 202) but its response body could not be read (terminated). The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again."
      }
     ]
    },
-   "files": [
-    {
-     "name": "recording.mp4",
-     "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567216811.353
-    }
-   ],
-   "triggeredAt": 1797567214075,
+   "files": [],
+   "triggeredAt": 1797567548913,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 2777,
+   "exitMs": 2538,
    "notes": [],
    "messagesAfterTrigger": 1,
-   "triggerSentAt": 1797567214075,
-   "releasedAt": 1797567214105,
+   "triggerSentAt": 1797567548913,
+   "releasedAt": 1797567548942,
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
-  "status": "SAME",
-  "rules": []
+  "status": "DOCUMENTED",
+  "rules": [
+   "ACCEPTED_NO_RESUBMIT"
+  ]
  },
  {
   "s": {
@@ -1059,15 +1002,15 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 269,
-     "at": 1797567214104
+     "t": 145,
+     "at": 1797567548901
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 1781,
-     "at": 1797567215616
+     "t": 1649,
+     "at": 1797567550405
     }
    ],
    "outcome": {
@@ -1086,7 +1029,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 13,
+   "exitMs": 9,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1099,15 +1042,15 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 307,
-     "at": 1797567214142
+     "t": 147,
+     "at": 1797567548903
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 1822,
-     "at": 1797567215657
+     "t": 1650,
+     "at": 1797567550406
     }
    ],
    "outcome": {
@@ -1126,7 +1069,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 22,
+   "exitMs": 8,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1160,32 +1103,32 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 261,
-     "at": 1797567214099
+     "t": 157,
+     "at": 1797567548958
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 278,
-     "at": 1797567214116
+     "t": 164,
+     "at": 1797567548965
     }
    ],
    "outcome": {
     "kind": "none"
    },
    "files": [],
-   "triggeredAt": 1797567214135,
+   "triggeredAt": 1797567548985,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 17,
+   "exitMs": 9,
    "notes": [],
    "messagesAfterTrigger": 0,
-   "triggerSentAt": 1797567214135,
+   "triggerSentAt": 1797567548985,
    "heldClosedByServer": false,
-   "releasedAt": 1797567215136,
+   "releasedAt": 1797567549986,
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
@@ -1195,32 +1138,32 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 222,
-     "at": 1797567214060
+     "t": 150,
+     "at": 1797567548951
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 232,
-     "at": 1797567214070
+     "t": 156,
+     "at": 1797567548957
     }
    ],
    "outcome": {
     "kind": "none"
    },
    "files": [],
-   "triggeredAt": 1797567214091,
+   "triggeredAt": 1797567548977,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 25,
+   "exitMs": 8,
    "notes": [],
    "messagesAfterTrigger": 0,
-   "triggerSentAt": 1797567214091,
-   "heldClosedByServer": false,
-   "releasedAt": 1797567215093,
+   "triggerSentAt": 1797567548977,
+   "heldClosedByServer": true,
+   "releasedAt": 1797567548981,
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
@@ -1251,15 +1194,15 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 225,
-     "at": 1797567215659
+     "t": 132,
+     "at": 1797567550515
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 234,
-     "at": 1797567215668
+     "t": 138,
+     "at": 1797567550521
     }
    ],
    "outcome": {
@@ -1278,7 +1221,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 71,
+   "exitMs": 8,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1291,15 +1234,15 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 223,
-     "at": 1797567215657
+     "t": 152,
+     "at": 1797567550535
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 234,
-     "at": 1797567215668
+     "t": 158,
+     "at": 1797567550541
     }
    ],
    "outcome": {
@@ -1318,7 +1261,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 57,
+   "exitMs": 23,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1353,8 +1296,8 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "24f0542c719a8dc4",
-     "t": 272,
-     "at": 1797567216107
+     "t": 137,
+     "at": 1797567550704
     }
    ],
    "outcome": {
@@ -1379,7 +1322,7 @@
     {
      "name": "rec.mp4",
      "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567216116.3467
+     "mtime": 1797567550706.8674
     }
    ],
    "triggeredAt": null,
@@ -1387,7 +1330,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 13,
+   "exitMs": 7,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1400,8 +1343,8 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "24f0542c719a8dc4",
-     "t": 269,
-     "at": 1797567216104
+     "t": 149,
+     "at": 1797567550716
     }
    ],
    "outcome": {
@@ -1426,7 +1369,7 @@
     {
      "name": "rec.mp4",
      "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567216109.3467
+     "mtime": 1797567550719.8677
     }
    ],
    "triggeredAt": null,
@@ -1434,7 +1377,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 13,
+   "exitMs": 12,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1470,15 +1413,15 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 196,
-     "at": 1797567216150
+     "t": 148,
+     "at": 1797567550943
     },
     {
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "24f0542c719a8dc4",
-     "t": 2929,
-     "at": 1797567218883
+     "t": 2728,
+     "at": 1797567553523
     }
    ],
    "outcome": {
@@ -1503,7 +1446,7 @@
     {
      "name": "dl.mp4",
      "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567218885.3716
+     "mtime": 1797567553523.8887
     }
    ],
    "triggeredAt": null,
@@ -1511,7 +1454,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 14,
+   "exitMs": 11,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1524,56 +1467,37 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 251,
-     "at": 1797567216205
-    },
-    {
-     "method": "POST",
-     "path": "/api/v1/video",
-     "hash": "24f0542c719a8dc4",
-     "t": 2979,
-     "at": 1797567218933
+     "t": 148,
+     "at": 1797567550943
     }
    ],
    "outcome": {
     "kind": "result",
-    "isError": false,
+    "isError": true,
     "content": [
      {
-      "type": "resource",
-      "resource": {
-       "uri": "pagebolt://video/recording.mp4",
-       "mimeType": "video/mp4",
-       "blob": "U1lOQy1WSURFTw=="
-      }
-     },
-     {
       "type": "text",
-      "text": "Video recorded successfully.\n  File:     <CWD>/dl.mp4\n  Format:   mp4\n  Size:     0.0 KB\n  Duration: 4.0s\n  Frames:   120\n  Steps:    1/1 completed\n  Cost:     3 API requests\n  Remaining: 100 requests"
+      "text": "Video recording error: PageBolt API error: PageBolt accepted the request (HTTP 202) but its response body could not be read (terminated). The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again."
      }
     ]
    },
-   "files": [
-    {
-     "name": "dl.mp4",
-     "hash": "cf82d6f0e0b68d62",
-     "mtime": 1797567218933.372
-    }
-   ],
+   "files": [],
    "triggeredAt": null,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 47,
+   "exitMs": 11,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
-  "status": "SAME",
-  "rules": []
+  "status": "DOCUMENTED",
+  "rules": [
+   "ACCEPTED_NO_RESUBMIT"
+  ]
  },
  {
   "s": {
@@ -1601,22 +1525,22 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 214,
-     "at": 1797567216497
+     "t": 186,
+     "at": 1797567551072
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 222,
-     "at": 1797567216505
+     "t": 193,
+     "at": 1797567551079
     },
     {
      "method": "GET",
      "path": "/v/job_d/file",
      "hash": "e3b0c44298fc1c14",
-     "t": 1240,
-     "at": 1797567217523
+     "t": 1197,
+     "at": 1797567552083
     }
    ],
    "outcome": {
@@ -1626,20 +1550,20 @@
     {
      "name": "dl.mp4",
      "hash": "f2d0ef11138e27b6",
-     "mtime": 1797567217544.3596
+     "mtime": 1797567552083.878
     }
    ],
-   "triggeredAt": 1797567216505,
+   "triggeredAt": 1797567551079,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 26,
+   "exitMs": 7,
    "notes": [],
    "messagesAfterTrigger": 0,
-   "triggerSentAt": 1797567216505,
+   "triggerSentAt": 1797567551079,
    "heldClosedByServer": false,
-   "releasedAt": 1797567217506,
+   "releasedAt": 1797567552079,
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
@@ -1649,50 +1573,39 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 258,
-     "at": 1797567216541
+     "t": 191,
+     "at": 1797567551077
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 265,
-     "at": 1797567216548
-    },
-    {
-     "method": "GET",
-     "path": "/v/job_d/file",
-     "hash": "e3b0c44298fc1c14",
-     "t": 1319,
-     "at": 1797567217602
+     "t": 199,
+     "at": 1797567551085
     }
    ],
    "outcome": {
     "kind": "none"
    },
-   "files": [
-    {
-     "name": "dl.mp4",
-     "hash": "f2d0ef11138e27b6",
-     "mtime": 1797567217627.3604
-    }
-   ],
-   "triggeredAt": 1797567216548,
+   "files": [],
+   "triggeredAt": 1797567551086,
    "exit": {
     "code": 0,
     "signal": null
    },
-   "exitMs": 24,
+   "exitMs": 18,
    "notes": [],
    "messagesAfterTrigger": 0,
-   "triggerSentAt": 1797567216548,
-   "heldClosedByServer": false,
-   "releasedAt": 1797567217549,
+   "triggerSentAt": 1797567551086,
+   "heldClosedByServer": true,
+   "releasedAt": 1797567551088,
    "answeredBeforeTrigger": false,
    "stderr": ""
   },
-  "status": "SAME",
-  "rules": []
+  "status": "DOCUMENTED",
+  "rules": [
+   "CANCEL"
+  ]
  },
  {
   "s": {
@@ -1720,22 +1633,22 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 302,
-     "at": 1797567217300
+     "t": 154,
+     "at": 1797567551707
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 308,
-     "at": 1797567217306
+     "t": 160,
+     "at": 1797567551713
     },
     {
      "method": "GET",
      "path": "/v/job_d/file",
      "hash": "e3b0c44298fc1c14",
-     "t": 314,
-     "at": 1797567217312
+     "t": 163,
+     "at": 1797567551716
     }
    ],
    "outcome": {
@@ -1760,7 +1673,7 @@
     {
      "name": "dl.mp4",
      "hash": "f2d0ef11138e27b6",
-     "mtime": 1797567217313.3574
+     "mtime": 1797567551716.8752
     }
    ],
    "triggeredAt": null,
@@ -1768,7 +1681,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 30,
+   "exitMs": 9,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1781,22 +1694,22 @@
      "method": "POST",
      "path": "/api/v1/video",
      "hash": "d320ba2def6c9eea",
-     "t": 363,
-     "at": 1797567217362
+     "t": 166,
+     "at": 1797567551719
     },
     {
      "method": "GET",
      "path": "/api/v1/jobs/job_d",
      "hash": "e3b0c44298fc1c14",
-     "t": 392,
-     "at": 1797567217391
+     "t": 173,
+     "at": 1797567551726
     },
     {
      "method": "GET",
      "path": "/v/job_d/file",
      "hash": "e3b0c44298fc1c14",
-     "t": 398,
-     "at": 1797567217397
+     "t": 178,
+     "at": 1797567551731
     }
    ],
    "outcome": {
@@ -1821,7 +1734,7 @@
     {
      "name": "dl.mp4",
      "hash": "f2d0ef11138e27b6",
-     "mtime": 1797567217397.3582
+     "mtime": 1797567551731.8752
     }
    ],
    "triggeredAt": null,
@@ -1829,7 +1742,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 18,
+   "exitMs": 16,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1856,8 +1769,8 @@
      "method": "GET",
      "path": "/api/v1/elevenlabs/voices",
      "hash": "e3b0c44298fc1c14",
-     "t": 272,
-     "at": 1797567217362
+     "t": 197,
+     "at": 1797567552099
     }
    ],
    "outcome": {
@@ -1876,7 +1789,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 14,
+   "exitMs": 8,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1889,8 +1802,8 @@
      "method": "GET",
      "path": "/api/v1/elevenlabs/voices",
      "hash": "e3b0c44298fc1c14",
-     "t": 279,
-     "at": 1797567217369
+     "t": 251,
+     "at": 1797567552153
     }
    ],
    "outcome": {
@@ -1913,7 +1826,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 20,
+   "exitMs": 11,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1942,8 +1855,8 @@
      "method": "GET",
      "path": "/api/v1/usage",
      "hash": "e3b0c44298fc1c14",
-     "t": 178,
-     "at": 1797567217728
+     "t": 207,
+     "at": 1797567552121
     }
    ],
    "outcome": {
@@ -1962,7 +1875,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 11,
+   "exitMs": 10,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],
@@ -1975,8 +1888,8 @@
      "method": "GET",
      "path": "/api/v1/usage",
      "hash": "e3b0c44298fc1c14",
-     "t": 193,
-     "at": 1797567217743
+     "t": 191,
+     "at": 1797567552105
     }
    ],
    "outcome": {
@@ -1995,7 +1908,7 @@
     "code": 0,
     "signal": null
    },
-   "exitMs": 18,
+   "exitMs": 10,
    "notes": [],
    "messagesAfterTrigger": 0,
    "openAfterAnswer": [],

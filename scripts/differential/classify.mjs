@@ -4,10 +4,11 @@
 // INVALID (the scenario never exercised what it scripts, so it proves
 // nothing). Used by run.mjs and by test/differential-classifier.test.mjs.
 //
-// On this branch HEAD must never be worse than base: the lifecycle
-// invariants (answer at stdin EOF, exit after it, responses left connected)
-// are measured against base's own record. A cancel is not acted on (as on
-// base), so cancel@* scenarios get no rule and must be SAME.
+// On this branch (PR B) HEAD honours cancels (rule CANCEL, exact: base's
+// first `target` requests, the target's answer being held until the server
+// closed it), never resubmits an accepted enqueue (rule ACCEPTED_NO_RESUBMIT,
+// only where base's record shows the sync POST), answers the call in flight
+// at stdin EOF, exits after it, and leaves no response connected.
 //
 // Record shape (both sides): {
 //   requests: [{ method, path, hash, at }], outcome: { kind: 'none'|'error'|'result', ... },
@@ -15,7 +16,7 @@
 //   triggeredAt (ms, when the scripted trigger fired; null if never),
 //   cancelSentAt, answeredBeforeTrigger, openAfterAnswer: [..], notes: [..]
 // }
-import { RULE_INDEX, scenarioKey, outcomeClass, guidanceText } from './rules.mjs';
+import { REDIRECT_202, RULE_INDEX, scenarioKey, outcomeClass, guidanceText, acceptedText } from './rules.mjs';
 
 export const reqKey = (r) => `${r.method} ${r.path} ${r.hash}`;
 const filesKey = (r) => JSON.stringify(r.files.map((f) => [f.name, f.hash]));
@@ -39,6 +40,30 @@ function expectedHead(row, s, b, h) {
       requests: b.requests.map(reqKey),
       outcome: { kind: 'result', isError: true, content: [...b.outcome.content, { type: 'text', text: guidanceText(row.status) }] },
       files: filesKey(b),
+    };
+  }
+  if (row.rule === 'CANCEL') {
+    // Exact: the stub held the target's answer until the server closed it, so
+    // nothing after the target can have been sent.
+    return { requests: b.requests.slice(0, s.target).map(reqKey), outcome: { kind: 'none' }, files: '[]' };
+  }
+  if (row.rule === 'ACCEPTED_NO_RESUBMIT') {
+    // Precondition from base's own record: the async enqueue and then the
+    // synchronous resubmission this rule avoids.
+    const [enqueue, hop] = b.requests;
+    const sync = b.requests.at(-1);
+    const videoPost = (q) => q.method === 'POST' && q.path === '/api/v1/video';
+    if (b.requests.length !== (row.redirect ? 3 : 2) || !videoPost(enqueue) || !videoPost(sync) || enqueue.hash === sync.hash) {
+      return { error: `base record lacks the sync resubmission: [${b.requests.map(reqKey).map(shortReq).join(' | ')}]` };
+    }
+    if (row.redirect) {
+      const expectedHop = row.redirect === 303 ? hop.method === 'GET' : hop.method === 'POST' && hop.hash === enqueue.hash;
+      if (!expectedHop || hop.path !== '/api/v1/video/') return { error: 'base record lacks the expected redirect hop' };
+    }
+    return {
+      requests: b.requests.slice(0, -1).map(reqKey),
+      outcome: { kind: 'result', isError: true, content: [{ type: 'text', text: acceptedText(row.reason) }] },
+      files: '[]',
     };
   }
   return { error: `unknown rule ${row.rule}` };
@@ -65,14 +90,20 @@ export function classify(s, b, h, { limitMs = 8000 } = {}) {
   const bNon = nonGet(b);
   if (!hNon.every((k, i) => k === bNon[i])) out.invariants.push(`HEAD non-GET requests [${hNon.map(shortReq).join(' | ')}] are not a prefix of base's [${bNon.map(shortReq).join(' | ')}]`);
   if (h.notes.some((n) => n.startsWith('harness error'))) out.invariants.push(h.notes.join('; '));
+  const isCancel = s.mode.startsWith('cancel');
   const isEof = s.mode.startsWith('eof');
   const hReached = triggerReached(s, h);
-  const exited = (r) => r.exitMs != null && !!r.exit;
-  if (isEof && h.outcome.kind === 'none' && b.outcome.kind !== 'none') out.invariants.push('HEAD did not answer the call in flight at stdin EOF (base did)');
-  if (!exited(h) && exited(b)) out.invariants.push(isEof ? `HEAD did not exit within ${limitMs / 1000} s of stdin EOF (drain); base did` : 'HEAD did not exit after stdin EOF; base did');
-  else if (exited(h) && (h.exit.code !== 0 || h.exit.signal)) out.invariants.push(`HEAD exited with code ${h.exit.code} signal ${h.exit.signal}`);
-  const open = (r) => (r.openAfterAnswer || []).length;
-  if (open(h) > open(b)) out.invariants.push(`HEAD left ${open(h)} response(s) connected after answering (base ${open(b)}): ${h.openAfterAnswer.join(', ')}`);
+  if (isCancel && hReached) {
+    // No grace window: the target's answer was held until HEAD closed it.
+    if (h.requests.length > s.target) out.invariants.push(`HEAD sent ${h.requests.length - s.target} HTTP request(s) after the cancelled target request #${s.target}`);
+    const late = h.files.filter((f) => f.mtime >= h.triggeredAt).map((f) => f.name);
+    if (late.length) out.invariants.push(`HEAD wrote ${late.join(',')} after the cancel`);
+    if (h.outcome.kind !== 'none' && !h.answeredBeforeTrigger) out.invariants.push('HEAD answered after the cancel');
+  }
+  if (isEof && h.outcome.kind === 'none') out.invariants.push('HEAD did not answer the call in flight at stdin EOF');
+  if (h.exitMs == null || !h.exit) out.invariants.push(isEof ? `HEAD did not exit within ${limitMs / 1000} s of stdin EOF (drain)` : 'HEAD did not exit after stdin EOF');
+  else if (h.exit.code !== 0 || h.exit.signal) out.invariants.push(`HEAD exited with code ${h.exit.code} signal ${h.exit.signal}`);
+  if (h.openAfterAnswer && h.openAfterAnswer.length) out.invariants.push(`HEAD left ${h.openAfterAnswer.length} response(s) connected after answering: ${h.openAfterAnswer.join(', ')}`);
 
   if (!hReached) {
     out.why.push(s.mode === 'none' ? `HEAD sent ${h.requests.length} request(s); target #${s.target} never happened (base reached it)` : 'trigger point reached on base but not on HEAD');
@@ -82,7 +113,8 @@ export function classify(s, b, h, { limitMs = 8000 } = {}) {
   const bReq = b.requests.map(reqKey);
   const hReq = h.requests.map(reqKey);
   const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-  if (same(bReq, hReq) && outKey(b.outcome) === outKey(h.outcome) && filesKey(b) === filesKey(h)) return finish();
+  // For the explicit final-202 cases, matching npm would reproduce its extra sync send.
+  if (!REDIRECT_202.has(s.behaviour) && same(bReq, hReq) && outKey(b.outcome) === outKey(h.outcome) && filesKey(b) === filesKey(h)) return finish();
 
   // ── documented differences: exact tuple, exact expected HEAD result ──
   const key = scenarioKey(s, b);
@@ -114,7 +146,7 @@ export function classifySize(b, h) {
     return out;
   }
   if (!h.ping) out.invariants.push('HEAD stopped answering ping');
-  if ((h.exitMs == null || !h.exit) && b.exitMs != null && b.exit) out.invariants.push('HEAD did not exit after stdin EOF; base did');
+  if (h.exitMs == null || !h.exit) out.invariants.push('HEAD did not exit after stdin EOF');
   else if (h.exit && (h.exit.code !== 0 || h.exit.signal)) out.invariants.push(`HEAD exited with code ${h.exit.code} signal ${h.exit.signal}`);
   if (h.outcome.kind === 'none') out.invariants.push('HEAD sent no response (silence)');
   const reqs = (r) => JSON.stringify(r.requests.map((q) => `${reqKey(q)} ${q.bytes}`));
