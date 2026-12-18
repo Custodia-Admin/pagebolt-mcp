@@ -504,22 +504,26 @@ const isTerminalStatus = (s) => s === 'completed' || s === 'failed';
  * @returns {Promise<object|null>} the last job read, or null (no GET answered)
  */
 export async function waitForJob({ maxS, getJob, sleep, now = () => performance.now(), pollAfterS = HOSTED_POLL_AFTER_S, maxPolls = 4, onPoll }) {
+  // Times are kept as offsets from the first reading, so the first GET gets
+  // exactly maxS * 1000 ms (an absolute end such as (t + 1000) - t is not
+  // always 1000 in floating point with a fractional clock).
   const started = now();
-  const budgetEnd = started + maxS * 1000;
+  const elapsed = () => now() - started;
+  const budgetMs = maxS * 1000;
   const spacingMs = Math.max(pollAfterS, 1) * 1000;
   let job = null;
   let lastStart = null;
   for (let polls = 0; polls < maxPolls; polls++) {
-    let start = started; // the first GET starts at once, with the whole budget
+    let start = 0; // the first GET starts at once, with the whole budget
     if (lastStart !== null) {
       const earliest = lastStart + spacingMs;
-      if (budgetEnd - Math.max(earliest, now()) < 1000) return job;
-      const wait = earliest - now();
+      if (budgetMs - Math.max(earliest, elapsed()) < 1000) return job;
+      const wait = earliest - elapsed();
       if (wait > 0) await sleep(wait);
-      start = now();
-      if (budgetEnd - start < 1000) return job;
+      start = elapsed();
+      if (budgetMs - start < 1000) return job;
     }
-    const remainingMs = budgetEnd - start;
+    const remainingMs = budgetMs - start;
     lastStart = start;
     const waitS = Math.max(0, Math.min(HOSTED_MAX_WAIT_S, Math.floor(remainingMs / 1000)));
     try {
@@ -530,7 +534,7 @@ export async function waitForJob({ maxS, getJob, sleep, now = () => performance.
       if (err && err.waitBudget) return job;
       throw err;
     }
-    if (onPoll) onPoll(job, now() - started);
+    if (onPoll) onPoll(job, elapsed());
     if (job && isTerminalStatus(job.status)) return job;
   }
   return job;

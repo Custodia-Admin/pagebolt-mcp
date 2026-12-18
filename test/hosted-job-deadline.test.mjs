@@ -71,8 +71,8 @@ for (const [label, firstGet] of [
 // A scripted clock: `now` reads a variable, `sleep(ms)` advances it, and each
 // GET takes `getMs[i]` (default 0) of scripted time. No real timers and no
 // tolerance windows: the start times are exact.
-async function scripted({ maxS, getMs = [], statuses = [], offsetMs = 0, pollAfterS = 5 }) {
-  let t = 0;
+async function scripted({ maxS, getMs = [], statuses = [], offsetMs = 0, pollAfterS = 5, t0 = 0 }) {
+  let t = t0;
   let firstRead = true;
   const starts = [];
   const asked = [];
@@ -152,6 +152,17 @@ test('waitForJob: a terminal status ends the wait at once; the 1 s floor of the 
   assert.equal(done.job.status, 'completed');
   const floor = await scripted({ maxS: 30, pollAfterS: 0 });
   assert.deepEqual(floor.starts, [0, 1000, 2000, 3000]);
+});
+
+test('waitForJob: on a fractional clock (1234.5678 + 1000 - 1234.5678 = 999.99...) the first GET still asks for the whole wait_s', async () => {
+  // Seen as an intermittent ?sign=1 without wait=1 on wait_s:1 (cat-bed, 4 of 20 runs).
+  for (const maxS of [1, 2, 30]) {
+    const r = await scripted({ maxS, t0: 1234.5678 });
+    assert.equal(r.asked[0].waitS, maxS, `wait_s:${maxS}`);
+    assert.equal(r.asked[0].remainingMs, maxS * 1000);
+  }
+  const r = await scripted({ maxS: 30, t0: 1234.5678 });
+  assert.deepEqual(r.starts.map((s) => Math.round((s - 1234.5678) * 1000) / 1000), [0, 5000, 10000, 15000]);
 });
 
 test('waitForJob: an error marked waitBudget returns what the call already has; any other error is thrown', async () => {
