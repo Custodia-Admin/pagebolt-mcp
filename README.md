@@ -422,12 +422,43 @@ The full PageBolt API reference as a text resource. AI agents that support MCP r
 
 ---
 
+## Protocol features
+
+Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `registerResource`). For an existing caller, tool names, parameters, defaults, the requests sent to PageBolt (including 1.17.1's retries and fallbacks), timing (one 120 s deadline per request, up to the response headers) and message sizes (stdio messages of any size are read) are those of 1.17.1, and a successful call's `content` is byte-identical. What changed for existing callers: an error result can carry one extra trailing text item (**Actionable errors** below), the tool descriptions and server instructions were rewritten, the server reports its real version, and the `user-agent` sent to PageBolt carries that version. Everything else below is additive.
+
+- **Titles** on every tool, prompt and the resource, for client UIs.
+- **Tool annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), all four set explicitly and conservatively: a hint only promises what holds for every call the tool accepts. Request metering is not counted as a change to your environment; costs are stated in the descriptions.
+
+  | Tools | read-only | destructive | idempotent | open world | Why |
+  |---|---|---|---|---|---|
+  | `take_screenshot`, `inspect_page`, `observe_page`, `visual_diff` | no | yes | no | yes | Capture or read a page, but `take_screenshot`, `inspect_page` and `visual_diff` accept your JavaScript (`injectJs`) and/or a `click` on the target first, and with `session_id` these tools (including `observe_page`) navigate a persistent session away from its current page. |
+  | `create_og_image` | no | yes | no | yes | Renders a template or your `html` in a disposable browser; scripts in your HTML run there and can make requests (as can `logo` / `bgImage` URLs). No target site, cookies or session. |
+  | `list_devices`, `check_usage`, `list_jobs`, `get_job`, `list_sessions` | yes | no | yes | no | Account / catalogue lookups on PageBolt only. |
+  | `list_elevenlabs_voices` | yes | no | yes | yes | Reads the user's ElevenLabs account. |
+  | `generate_pdf` | no | yes | no | yes | Writes `saveTo` (default `./output.pdf`) and overwrites an existing file; renders your `url` or `html`, and scripts in your HTML run and can make requests. |
+  | `run_sequence` | no | yes | no | yes | Clicks, fills and runs scripts on the target site (can submit forms). |
+  | `record_video` | no | yes | no | yes | As `run_sequence`, plus a new hosted video per call and a local file write (overwrites). |
+  | `act_on_page` | no | yes | no | yes | An agent picks the actions on the target site. |
+  | `export_sequence`, `import_agent_trace` | no | no | no | no | Can add a Saved Automation (`save`); never deletes. |
+  | `create_session` | no | no | no | no | Opens a new browser session per call. |
+  | `destroy_session` | no | yes | yes | no | Closes a session; a second call has no further effect. |
+
+- **Structured output (opt-in)**: with `PAGEBOLT_MCP_STRUCTURED=1`, every tool declares an `outputSchema` and returns `structuredContent` next to the unchanged text/image `content`, e.g. `check_usage` → `{ plan, usage: { current, limit, remaining }, percent_used }`, `record_video` → `{ delivery: "inline" | "hosted" | "pending", job_id, saved_path, url, duration_ms, ... }`. Fields copied from the REST API keep their API names (`size_bytes`, `pageType`, `elementIds`, ...), every field is optional (present when the API returned it), and no base64 payloads are duplicated into it (`export_sequence` does repeat the sequence it returns as text). Objects built from page text (`observe_page`, `inspect_page`, `act_on_page`) carry an `untrusted_content` notice. It is off by default because `structuredContent` travels in the same message as the `content`: an answer 1.17.1 delivered below the MCP SDK client's 10 MiB stdio read limit can go over it (an `export_sequence` result of more than about 5 MB, whose sequence is in both; a PDF of about 7.86 MB, whose answer was within a few hundred bytes of the limit), and that client then drops the answer and closes the connection. Turn it on only if your answers stay well below that size.
+- **Progress**: when the client sends a `progressToken`, `record_video` reports every job poll (`Job job_123: processing (14s elapsed, timeout 240s)`) and every tool sends a keep-alive notification every 5 s while the call runs, so clients that reset their timeout on progress don't give up on long renders. Notifications stop when the client cancels the call.
+- **Cancellation** behaves as in 1.17.1: a cancelled call still runs to completion (requests, polling, file writes), and the SDK sends no answer for it (it cannot cancel request ids `0` and `""`, which are answered). A `record_video` render PageBolt has started is charged if it succeeds.
+- **Actionable errors**: when a tool returns an error result whose final PageBolt HTTP status is 401, 402, 403, 429 or 500-599, the server sent no `hint`, and it is not an ElevenLabs refusal, the error text is unchanged and stays first, and one extra `How to fix: ...` text item follows it: where to set `PAGEBOLT_API_KEY` (401), the upgrade / top-up URL the server returned (402, 403), how long to wait (429, from `Retry-After`), and for 429 and 500-599 that the call was already retried once. It describes the final attempt only, and it never contains your key.
+- **Validation errors as in 1.17.1**: `tools/call` with `arguments` omitted is refused exactly as 1.17.1 refused it (SDK 1.27+ would run the tool with `{}`); invalid tool arguments give 1.17.1's error result text, and `prompts/get` with missing or invalid arguments gives 1.17.1's `-32602` error (the zod issue list as JSON).
+
+---
+
 ## Configuration
 
 | Environment Variable | Required | Default | Description |
 |---------------------|----------|---------|-------------|
 | `PAGEBOLT_API_KEY` | **Yes** | — | Your PageBolt API key ([get one free](https://pagebolt.dev)) |
 | `PAGEBOLT_BASE_URL` | No | `https://pagebolt.dev` | API base URL |
+| `ELEVENLABS_API_KEY` | No | — | The user's own ElevenLabs key for `audioGuide.provider: "elevenlabs"` and `list_elevenlabs_voices`; sent only as a header, never stored by PageBolt |
+| `PAGEBOLT_MCP_STRUCTURED` | No | off | `1` turns on output schemas and `structuredContent` (see Protocol features: keep it off if answers can approach 10 MiB) |
 
 ---
 

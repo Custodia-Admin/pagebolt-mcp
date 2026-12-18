@@ -1,0 +1,166 @@
+[
+  {
+    "name": "capture-page",
+    "args": "(omitted)",
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt capture-page: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"object\",\n    \"received\": \"undefined\",\n    \"path\": [],\n    \"message\": \"Required\"\n  }\n]"
+    }
+  },
+  {
+    "name": "capture-page",
+    "args": {},
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt capture-page: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"url\"\n    ],\n    \"message\": \"Required\"\n  }\n]"
+    }
+  },
+  {
+    "name": "capture-page",
+    "args": {
+      "url": "https://example.com",
+      "dark_mode": "yes"
+    },
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt capture-page: [\n  {\n    \"received\": \"yes\",\n    \"code\": \"invalid_enum_value\",\n    \"options\": [\n      \"true\",\n      \"false\"\n    ],\n    \"path\": [\n      \"dark_mode\"\n    ],\n    \"message\": \"Invalid enum value. Expected 'true' | 'false', received 'yes'\"\n  }\n]"
+    }
+  },
+  {
+    "name": "capture-page",
+    "args": {
+      "url": 5
+    },
+    "error": {
+      "code": -32603,
+      "message": "[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"arguments\",\n      \"url\"\n    ],\n    \"message\": \"Invalid input: expected string, received number\"\n  }\n]"
+    }
+  },
+  {
+    "name": "record-demo",
+    "args": "(omitted)",
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt record-demo: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"object\",\n    \"received\": \"undefined\",\n    \"path\": [],\n    \"message\": \"Required\"\n  }\n]"
+    }
+  },
+  {
+    "name": "record-demo",
+    "args": {},
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt record-demo: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"url\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"description\"\n    ],\n    \"message\": \"Required\"\n  }\n]"
+    }
+  },
+  {
+    "name": "record-demo",
+    "args": {
+      "url": "https://example.com"
+    },
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt record-demo: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"description\"\n    ],\n    \"message\": \"Required\"\n  }\n]"
+    }
+  },
+  {
+    "name": "record-demo",
+    "args": {
+      "url": "https://example.com",
+      "description": "d",
+      "pace": "warp"
+    },
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt record-demo: [\n  {\n    \"received\": \"warp\",\n    \"code\": \"invalid_enum_value\",\n    \"options\": [\n      \"fast\",\n      \"normal\",\n      \"slow\",\n      \"dramatic\",\n      \"cinematic\"\n    ],\n    \"path\": [\n      \"pace\"\n    ],\n    \"message\": \"Invalid enum value. Expected 'fast' | 'normal' | 'slow' | 'dramatic' | 'cinematic', received 'warp'\"\n  }\n]"
+    }
+  },
+  {
+    "name": "audit-page",
+    "args": "(omitted)",
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt audit-page: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"object\",\n    \"received\": \"undefined\",\n    \"path\": [],\n    \"message\": \"Required\"\n  }\n]"
+    }
+  },
+  {
+    "name": "audit-page",
+    "args": {},
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt audit-page: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"url\"\n    ],\n    \"message\": \"Required\"\n  }\n]"
+    }
+  },
+  {
+    "name": "audit-page",
+    "args": {
+      "url": [
+        "x"
+      ]
+    },
+    "error": {
+      "code": -32603,
+      "message": "[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"arguments\",\n      \"url\"\n    ],\n    \"message\": \"Invalid input: expected string, received array\"\n  }\n]"
+    }
+  },
+  {
+    "name": "capture-authenticated",
+    "args": "(omitted)",
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt capture-authenticated: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"object\",\n    \"received\": \"undefined\",\n    \"path\": [],\n    \"message\": \"Required\"\n  }\n]"
+    }
+  },
+  {
+    "name": "capture-authenticated",
+    "args": {},
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt capture-authenticated: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"url\"\n    ],\n    \"message\": \"Required\"\n  }\n]"
+    }
+  },
+  {
+    "name": "capture-authenticated",
+    "args": {
+      "url": "https://example.com",
+      "capture": "video"
+    },
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt capture-authenticated: [\n  {\n    \"received\": \"video\",\n    \"code\": \"invalid_enum_value\",\n    \"options\": [\n      \"observe\",\n      \"screenshot\"\n    ],\n    \"path\": [\n      \"capture\"\n    ],\n    \"message\": \"Invalid enum value. Expected 'observe' | 'screenshot', received 'video'\"\n  }\n]"
+    }
+  },
+  {
+    "name": "capture-authenticated",
+    "args": {
+      "url": "https://example.com",
+      "credential_type": "basic"
+    },
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Invalid arguments for prompt capture-authenticated: [\n  {\n    \"received\": \"basic\",\n    \"code\": \"invalid_enum_value\",\n    \"options\": [\n      \"bearer\",\n      \"cookie\",\n      \"header\"\n    ],\n    \"path\": [\n      \"credential_type\"\n    ],\n    \"message\": \"Invalid enum value. Expected 'bearer' | 'cookie' | 'header', received 'basic'\"\n  }\n]"
+    }
+  },
+  {
+    "name": "no-such-prompt",
+    "args": {},
+    "error": {
+      "code": -32602,
+      "message": "MCP error -32602: Prompt no-such-prompt not found"
+    }
+  },
+  {
+    "name": "capture-page",
+    "args": {
+      "url": "https://example.com"
+    },
+    "ok": true
+  },
+  {
+    "name": "record-demo",
+    "args": {
+      "url": "https://example.com",
+      "description": "Sign in"
+    },
+    "ok": true
+  }
+]
