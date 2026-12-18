@@ -200,11 +200,14 @@ test('7: get_job accepts wait_s up to 30, asks for a signed link, and returns a 
 });
 
 // ─── 8. Retry policy ──────────────────────────────────────────────
-test('8: hosted retries only on 429/502/503/504 (never charged); never after a lost connection on POST; GET may retry a lost connection', async () => {
+test('8: hosted retries once only on 429 and 5xx (never charged) or a lost connection on GET; never another 4xx, never a lost connection on POST', async () => {
   const cases = [
     { name: 'POST 503', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'busy' }, { status: 503 }), expected: 2 },
     { name: 'POST 400', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'bad' }, { status: 400 }), expected: 1 },
-    { name: 'POST 500', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'boom' }, { status: 500 }), expected: 1 },
+    { name: 'POST 500', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'boom' }, { status: 500 }), expected: 2 },
+    { name: 'POST 402', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'quota' }, { status: 402 }), expected: 1 },
+    { name: 'POST video 500', tool: 'record_video', args: { steps: STEPS }, fail: () => reply({ error: 'boom' }, { status: 500 }), expected: 2 },
+    { name: 'POST video reset', tool: 'record_video', args: { steps: STEPS }, fail: () => { throw new TypeError('fetch failed'); }, expected: 1 },
     { name: 'POST reset', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => { throw new TypeError('fetch failed'); }, expected: 1 },
     { name: 'GET reset', tool: 'check_usage', args: {}, fail: () => { throw new TypeError('fetch failed'); }, expected: 2 },
     { name: 'GET 401', tool: 'check_usage', args: {}, fail: () => reply({ error: 'Invalid API key' }, { status: 401 }), expected: 1 },

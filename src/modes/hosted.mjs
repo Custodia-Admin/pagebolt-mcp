@@ -13,8 +13,9 @@
  *    get_job waits up to 30 s and returns fresh signed links.
  *  - Pinned upstream: the key goes to `baseUrl` only; redirects are never
  *    followed; file URLs are never fetched.
- *  - Retries only on an HTTP status the API never charges (429/502/503/504),
- *    never on a timeout, and never on a lost connection for a POST.
+ *  - Retries (once) only on an HTTP status the API never charges (429, 5xx)
+ *    or a lost connection on a GET; never on a timeout, never on a lost
+ *    connection for a POST.
  *  - Upstream timeout per tool = the API's own request timeout + 5 s.
  *  - The ElevenLabs key comes only from requestContext.elevenLabsKey.
  *  - Never reads process.env.
@@ -67,13 +68,17 @@ export function hostedTimeoutMs(endpoint, method = 'GET') {
 
 /**
  * Retry policy after a failed attempt (callApi already retried 429/502/503/504
- * once, for every method: the API never charges a status >= 400). Here: the
- * error is final, except a lost connection on a GET (nothing billable is ever
- * sent twice). A timeout never reaches this point (callApi throws it at once).
+ * once, for every method). Here, one retry for:
+ *  - any other 5xx (the API never charges a status >= 400, and the 5xx
+ *    guidance tells the model the call "was already retried once");
+ *  - a lost connection on a GET.
+ * Final: every other 4xx (a retry cannot change the answer), a redirect, a
+ * lost connection on a POST (it may have been accepted and charged), and a
+ * timeout (callApi throws it before asking this policy).
  */
 export function hostedRetryAfterError(err, method) {
   if (!err || err.noRetry || err.finalClientError) return false;
-  if (typeof err.status === 'number') return false;
+  if (typeof err.status === 'number') return err.status >= 500 && err.status <= 599;
   if (typeof err.message === 'string' && err.message.startsWith('PageBolt API error')) return false;
   return method === 'GET';
 }
