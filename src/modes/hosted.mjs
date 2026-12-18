@@ -176,10 +176,16 @@ const POLICY_OVERRIDES = {
 /** Validate a caller-supplied policy; returns a frozen copy of the allowed fields. */
 export function checkPolicyOverrides(policy) {
   if (policy === undefined || policy === null) return null;
-  if (typeof policy !== 'object') throw new TypeError('createPageboltServer: policy must be an object');
+  // A plain object (or a null-prototype one): no arrays, class instances or
+  // fields inherited from a prototype, which Object.entries would not see.
+  const proto = typeof policy === 'object' ? Object.getPrototypeOf(policy) : undefined;
+  if (typeof policy !== 'object' || Array.isArray(policy) || (proto !== Object.prototype && proto !== null)) {
+    throw new TypeError('createPageboltServer: policy must be a plain object');
+  }
   const out = {};
   for (const [k, v] of Object.entries(policy)) {
-    if (!(k in POLICY_OVERRIDES)) throw new TypeError(`createPageboltServer: policy.${k} cannot be set (allowed: ${Object.keys(POLICY_OVERRIDES).join(', ')})`);
+    // Own allow-listed names only ("constructor" or "toString" are not limits).
+    if (!Object.prototype.hasOwnProperty.call(POLICY_OVERRIDES, k)) throw new TypeError(`createPageboltServer: policy.${k} cannot be set (allowed: ${Object.keys(POLICY_OVERRIDES).join(', ')})`);
     if (!POLICY_OVERRIDES[k](v)) throw new TypeError(`createPageboltServer: policy.${k} has an invalid value`);
     out[k] = v;
   }

@@ -585,6 +585,18 @@ test('policy option: only limit fields, only in hosted mode, validated', () => {
   createPageboltServer({ ...ok, policy: { acceptedBodyMs: 1000, bodyDeadline: false } });
 });
 
+// Review round 2 (non-blocking): the policy is a plain object with OWN allow-listed fields.
+test('policy option: a plain object with own allow-listed fields only (no arrays, inherited names or prototypes)', () => {
+  const ok = { apiKey: 'k', mode: 'hosted' };
+  assert.throws(() => createPageboltServer({ ...ok, policy: [] }), /plain object/);
+  assert.throws(() => createPageboltServer({ ...ok, policy: { constructor: 1 } }), /policy\.constructor cannot be set/);
+  assert.throws(() => createPageboltServer({ ...ok, policy: { toString: () => '' } }), /policy\.toString cannot be set/);
+  assert.throws(() => createPageboltServer({ ...ok, policy: Object.create({ maxResponseBytes: 10 }) }), /plain object/);
+  assert.throws(() => createPageboltServer({ ...ok, policy: new (class P { constructor() { this.maxResponseBytes = 10; } })() }), /plain object/);
+  createPageboltServer({ ...ok, policy: Object.assign(Object.create(null), { maxResponseBytes: 10 }) });
+  createPageboltServer({ ...ok, policy: { maxResponseBytes: 10 } });
+});
+
 // ─── Review round 1: api-docs goes through the policy deadline and cap ─
 async function readDocs(fetchImpl, policy) {
   const server = createPageboltServer({ apiKey: 'k', mode: 'hosted', baseUrl: 'http://api.test', fetch: fetchImpl, policy });
