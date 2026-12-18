@@ -5,6 +5,46 @@ All notable changes to the PageBolt MCP server are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Differences for existing callers
+
+Compared with 1.17.1 over real stdio (differential harness, `npm run test:differential`; real MCP SDK client test, `test/sdk-client-e2e.test.mjs`; `test/published-baseline.test.mjs`). "1.17.1" means both the published npm package (commit eeeccbb), installed with SDK 1.26.0 and with 1.32.3, and `main` at 31fb519 (SDK 1.26.0; adds `list_elevenlabs_voices` and ElevenLabs narration). An existing call differs in exactly one way:
+
+1. **Error guidance**: an error result whose final PageBolt HTTP status is 401, 402, 403, 429 or 500-599 (no server hint, not an ElevenLabs refusal) gets one extra trailing `How to fix: ...` text item. The original error text is unchanged and stays first. The item is left out when the answer with it would come within 64 KiB of the MCP SDK client's 10,485,760-byte stdio read limit (the client drops a longer message and closes the connection).
+
+The requests sent to PageBolt (including 1.17.1's retries and its fallbacks after a refusal or no response), their timing (one 120 s request-to-headers deadline), message sizes (stdio messages of any size are read), cancellation (not acted on, as in 1.17.1), stdin EOF (in-flight calls finish and are answered, then the process exits) and every other result's `content` are those of 1.17.1. Metadata changed: titles, annotations, rewritten tool descriptions and server instructions, the real version in `initialize` and in the `user-agent`. Progress notifications are sent only to clients that ask for them. Structured output is off unless `PAGEBOLT_MCP_STRUCTURED=1`. `tools/list` is about 1.7 KB larger (titles, annotations, descriptions).
+
+If your 1.17.1 install resolved SDK 1.32 or later (`^1.26.0` allows it; a fresh install today gets 1.32.3), two more things differ, because this server restores SDK 1.26's behaviour:
+
+2. **A `tools/call` without `arguments` is refused** (no request sent). With SDK 1.32, 1.17.1 ran it as `{}`, so `create_og_image`, `list_devices`, `check_usage`, `list_jobs`, `create_session` and `list_sessions` did work (the other tools refused it with a different text). Send `arguments: {}` explicitly; that works on every version.
+3. **Validation error texts** are SDK 1.26's: invalid tool arguments give 1.26's error result text, and `prompts/get` with missing or invalid arguments gives `-32602` with the zod issue list as JSON (SDK 1.30+ writes "Required at url"; same codes either way).
+
+### Added
+
+- **MCP SDK 1.32** (`registerTool` / `registerPrompt` / `registerResource`): human **titles** on every tool, prompt and the API-docs resource; `title` and `websiteUrl` in the server info.
+- **Tool annotations** on all 19 tools (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); rationale table in the README.
+- **Structured output (opt-in)**: `PAGEBOLT_MCP_STRUCTURED=1` adds an `outputSchema` and `structuredContent` to every tool, alongside the unchanged text/image content. Off by default: it travels in the same message as the content, so an answer near the MCP SDK client's 10 MiB stdio read limit (which 1.17.1 delivered) could go over it and be lost.
+- **Progress notifications** for clients that send a `progressToken`: per-poll progress for `record_video` jobs, and a keep-alive every 5 s for any tool waiting on PageBolt. They stop when the call is cancelled (except for request ids `0` and `""`, whose cancels the SDK does not deliver).
+- **Fix-it guidance on API errors**: HTTP 401/402/403/429/5xx error results get one extra `How to fix: ...` text item (key setup, upgrade/top-up link, Retry-After). The original error text is unchanged and stays first; the item is never added when it would bring the answer within 64 KiB of the SDK client's 10 MiB read limit.
+
+### Changed
+
+- Server instructions are about 64% shorter (13.8k → 5.0k characters): duplicated tables and parameter lists were removed; the cross-tool guidance stayed. Several tool descriptions were tightened.
+- The server reports its real version (from `package.json`) in `initialize` and in its `user-agent` (previously hardcoded `1.16.0` / `1.16.1`).
+
+### Fixed
+
+- SDK 1.30+ closes its stdio server transport once an incoming message passes 10 MiB; this server keeps its own stdio transport (SDK 1.26's behaviour, without a size limit), so messages of any size are read, as with SDK 1.26.
+- SDK 1.30+ reformats validation errors and SDK 1.32+ runs a `tools/call` or `prompts/get` with `arguments` omitted as `{}`; tool and prompt validation errors and the refusal of omitted tool arguments are SDK 1.26's (Differences 2 and 3).
+
+### Internal
+
+- Tests: golden compatibility fixtures recorded on 1.17.1, input-schema compatibility, structured-output validation (AJV), progress, error guidance, prompt-validation errors recorded on 1.17.1, release-metadata agreement, schema lint, a facts check on the shortened descriptions, a structural check that `callApi` is 1.17.1's apart from recording lines, and an end-to-end test with the real MCP SDK client (`Client` + `StdioClientTransport`): a 5.5 MB `export_sequence`, a near-limit `generate_pdf` and a near-limit HTTP 500 error (no guidance item) are answered and the next ping works; best-effort guidance with malformed API error fields.
+- Published-release baseline: `test/published-baseline.test.mjs` and the real-client test take installed copies of the npm 1.17.1 tarball (`PAGEBOLT_EXTRA_BASES`) and extra client SDKs (`PAGEBOLT_E2E_CLIENT_SDKS`).
+- Differential harness (`npm run test:differential`, needs a 1.17.1 checkout or installed tarball): base and this server over real stdio against one scripted API stub; every difference must match an exact row of `scripts/differential/rules.mjs` (one rule: GUIDANCE). Its classifier has an in-memory mutation test in `npm test`.
+- CI: `.github/workflows/test.yml` runs `npm ci && npm test` on Node 20 and 22 for pull requests and pushes to `main`.
+
 ## [1.17.1]
 
 ### Changed

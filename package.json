@@ -10,7 +10,8 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "test:differential": "node scripts/differential/run.mjs"
   },
   "keywords": [
     "mcp",
@@ -63,7 +64,10 @@
     "server.json"
   ],
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.26.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0"
   }
 }
