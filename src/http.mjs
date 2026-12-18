@@ -246,10 +246,23 @@ export function createHttpClient(cfg) {
     const bodyDeadline = policy ? policy.bodyDeadline === true : STDIO_BODY_DEADLINE;
     const maxBytes = policy ? policy.maxResponseBytes : 0;
     const timeoutError = () => new Error(`PageBolt API error: request timed out after ${timeoutMs / 1000}s. The target site may be slow or unresponsive.`);
+    // hosted (policy) only: options.deadline (epoch ms) is the end of the
+    // caller's wait budget (record_video's job polls). No attempt or retry
+    // starts at or after it, and each attempt is cut when it arrives; the
+    // caller gets an error marked waitBudget and keeps what it already has.
+    const deadline = policy && Number.isFinite(options.deadline) ? options.deadline : null;
+    const budgetError = (cause) => {
+      const err = new Error('PageBolt API error: the wait budget of this call ran out before PageBolt answered.');
+      err.waitBudget = true;
+      err.noRetry = true;
+      if (cause) err.cause = cause;
+      return err;
+    };
 
     let lastError;
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       if (cancel && cancel.aborted) throw cancelledError();
+      if (deadline !== null && Date.now() >= deadline) throw budgetError(lastError);
       // Guidance describes the final attempt only: forget an earlier attempt's
       // HTTP error (a 401 followed by a retry that times out is a timeout).
       if (ctx) ctx.lastApiError = null;
@@ -258,7 +271,10 @@ export function createHttpClient(cfg) {
       // body times out, and a cancel during the body stops the call before
       // anything is written. release() disarms both; it is idempotent.
       const controller = new AbortController();
-      let timer = setTimeout(() => controller.abort(), timeoutMs);
+      // With a wait budget, one attempt never outlives it (a slow GET is cut).
+      const attemptMs = deadline !== null ? Math.max(0, Math.min(timeoutMs, deadline - Date.now())) : timeoutMs;
+      const byBudget = attemptMs < timeoutMs;
+      let timer = setTimeout(() => controller.abort(), attemptMs);
       const onCancel = () => { clearTimeout(timer); controller.abort(); };
       if (cancel) cancel.addEventListener('abort', onCancel, { once: true });
       const release = () => {
@@ -272,7 +288,7 @@ export function createHttpClient(cfg) {
         release();
         if (!controller.signal.aborted) controller.abort();
       };
-      const abortError = () => (cancel && cancel.aborted ? cancelledError() : timeoutError());
+      const abortError = () => (cancel && cancel.aborted ? cancelledError() : (byBudget ? budgetError() : timeoutError()));
       let handedOff = false;
 
       try {
@@ -281,7 +297,7 @@ export function createHttpClient(cfg) {
         // API origin only (a 3xx is answered as an error below).
         if (policy) init.redirect = 'manual';
         const res = await doFetch(url, init);
-        if (!bodyDeadline) clearTimeout(timer); // the deadline covers the headers only
+        if (!bodyDeadline && deadline === null) clearTimeout(timer); // the deadline covers the headers only
         if (maxBytes) capBody(res, maxBytes);
 
         if (policy && (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400))) {
@@ -315,6 +331,8 @@ export function createHttpClient(cfg) {
           dispose(); // this body is discarded: close it now, not after the retry delay
           const retryAfter = parseInt(res.headers.get('retry-after'), 10);
           const delayMs = retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1);
+          // hosted wait budget: a retry that would start at or after it is not made.
+          if (deadline !== null && Date.now() + Math.min(delayMs, 10_000) >= deadline) throw budgetError(new Error(`HTTP ${res.status}`));
           await sleep(Math.min(delayMs, 10_000), cancel);
           continue;
         }
@@ -349,13 +367,16 @@ export function createHttpClient(cfg) {
       } catch (err) {
         release();
         if (cancel && cancel.aborted) throw cancelledError();
-        if (err.name === 'AbortError' || controller.signal.aborted) throw timeoutError();
+        if (err && err.waitBudget) throw err;
+        if (err.name === 'AbortError' || controller.signal.aborted) throw byBudget ? budgetError(err) : timeoutError();
         lastError = err;
         if (ctx) ctx.lastApiError = err;
         const retry = policy
           ? policy.retryAfterError(err, method)
           : !err.finalClientError && !err.message.startsWith('PageBolt API error:');
         if (attempt < MAX_RETRIES && retry) {
+          // hosted wait budget: a retry that would start at or after it is not made.
+          if (deadline !== null && Date.now() + 1000 * (attempt + 1) >= deadline) throw budgetError(err);
           await sleep(1000 * (attempt + 1), cancel);
           continue;
         }

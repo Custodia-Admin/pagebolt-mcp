@@ -546,11 +546,12 @@ export function hostedProfile(h) {
   /**
    * GET /api/v1/jobs/:id?sign=1[&wait=n]: one long poll (the API holds it up
    * to n seconds and answers at once when the job settles). Priced like a
-   * plain poll. Returns the job body.
+   * plain poll. Returns the job body. `deadline` (epoch ms, record_video's
+   * wait budget) bounds the GET and its retry (http.mjs options.deadline).
    */
-  async function getJobOnce(jobId, waitS) {
+  async function getJobOnce(jobId, waitS, deadline) {
     const q = waitS > 0 ? `?wait=${waitS}&sign=1` : '?sign=1';
-    const res = await callApi(`/api/v1/jobs/${encodeURIComponent(jobId)}${q}`);
+    const res = await callApi(`/api/v1/jobs/${encodeURIComponent(jobId)}${q}`, deadline ? { deadline } : {});
     return res.json();
   }
 
@@ -573,7 +574,14 @@ export function hostedProfile(h) {
       const remainingS = Math.floor((deadline - Date.now()) / 1000);
       const waitS = Math.max(0, Math.min(HOSTED_MAX_WAIT_S, remainingS));
       const asked = Date.now();
-      job = await getJobOnce(jobId, waitS);
+      try {
+        job = await getJobOnce(jobId, waitS, deadline);
+      } catch (err) {
+        // The budget ran out inside the GET or before its retry: answer with
+        // what this call already has (the caller falls back to the handle).
+        if (err && err.waitBudget) return job;
+        throw err;
+      }
       reportProgress(`Job ${jobId}: ${job.status || 'unknown'} (${Math.round((Date.now() - started) / 1000)}s elapsed, waiting up to ${maxS}s)`);
       if (isTerminal(job.status) || waitS === 0) return job;
       const left = deadline - Date.now();
@@ -695,7 +703,8 @@ export function hostedProfile(h) {
       if (!jobId) throw acceptedBodyError(enqueueStatus, null, null, 'its answer had no job id');
       jobId = String(jobId);
       reportProgress(`Video job ${jobId} queued (${enqueue.status || 'queued'})`);
-      const job = maxWait > 0 ? await waitForJob(jobId, maxWait) : { id: jobId, status: enqueue.status || 'queued' };
+      const handle = { id: jobId, status: enqueue.status || 'queued' };
+      const job = (maxWait > 0 ? await waitForJob(jobId, maxWait) : null) || handle;
       const facts = jobFacts({ ...job, id: job.id || jobId });
       noteFacts({ job: { job_id: jobId, status: facts.status, poll_after_s: isTerminal(job.status) ? 0 : HOSTED_POLL_AFTER_S, error: job.error, output: facts.output } });
       if (job.status === 'failed') {
