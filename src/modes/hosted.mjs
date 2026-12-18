@@ -28,6 +28,7 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import {
   INLINE_MAX_BYTES, base64Bytes, formatBytes, resourceLink, linkPointerLine,
+  DEFAULT_MESSAGE_BYTES, MIN_MESSAGE_BYTES, MAX_MESSAGE_BYTES_CEILING, fitMessage, inlineCapacityBytes,
 } from '../delivery/hosted.mjs';
 
 // ─── Limits ──────────────────────────────────────────────────────
@@ -111,6 +112,9 @@ export function hostedHttpPolicy({ clientIp, frameApiText, overrides } = {}) {
     retryAfterError: hostedRetryAfterError,
     extraHeaders: clientIp ? Object.freeze({ 'X-Forwarded-For': clientIp }) : null,
     frameApiText: typeof frameApiText === 'function' ? frameApiText : null,
+    // One outgoing JSON-RPC message (serialized) is at most this many bytes;
+    // the api-docs resource text is held to it too (fetchPublic).
+    maxMessageBytes: DEFAULT_MESSAGE_BYTES,
     ...(overrides || {}),
   });
 }
@@ -125,6 +129,8 @@ const POLICY_OVERRIDES = {
   acceptedBodyMs: (v) => v === null || (Number.isFinite(v) && v > 0),
   maxResponseBytes: (v) => Number.isInteger(v) && v > 0,
   inlineMaxBytes: (v) => Number.isInteger(v) && v > 0,
+  // Never above 1 MiB minus SSE framing (the Python MCP SDK's default event limit).
+  maxMessageBytes: (v) => Number.isInteger(v) && v >= MIN_MESSAGE_BYTES && v <= MAX_MESSAGE_BYTES_CEILING,
 };
 
 /** Validate a caller-supplied policy; returns a frozen copy of the allowed fields. */
@@ -280,6 +286,55 @@ export function deepStrict(schema) {
   }
 }
 
+/**
+ * Copy `value` into the shape of a zod output schema, dropping whatever does
+ * not match (same rules as server.mjs conform(), which runTool applies again:
+ * it only ever removes, so the size measured here is an upper bound).
+ */
+export function conformTo(schema, value) {
+  const def = schema && schema._def;
+  if (!def) return undefined;
+  switch (def.typeName) {
+    case 'ZodOptional': return value === undefined ? undefined : conformTo(def.innerType, value);
+    case 'ZodNullable': return value === null ? null : conformTo(def.innerType, value);
+    case 'ZodString': return typeof value === 'string' ? value : undefined;
+    case 'ZodNumber': return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+    case 'ZodBoolean': return typeof value === 'boolean' ? value : undefined;
+    case 'ZodAny': case 'ZodUnknown':
+      if (value === undefined) return undefined;
+      try { return JSON.parse(JSON.stringify(value)); } catch { return undefined; }
+    case 'ZodUnion':
+      for (const option of def.options) {
+        const c = conformTo(option, value);
+        if (c !== undefined) return c;
+      }
+      return undefined;
+    case 'ZodArray':
+      if (!Array.isArray(value)) return undefined;
+      return value.map((v) => conformTo(def.type, v)).filter((v) => v !== undefined);
+    case 'ZodRecord': {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        const c = conformTo(def.valueType, v);
+        if (c !== undefined) out[k] = c;
+      }
+      return out;
+    }
+    case 'ZodObject': {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+      const out = {};
+      for (const [k, s] of Object.entries(schema.shape)) {
+        const c = conformTo(s, value[k]);
+        if (c !== undefined) out[k] = c;
+      }
+      return out;
+    }
+    default:
+      return undefined;
+  }
+}
+
 function stripParams(shape) {
   const out = {};
   for (const [k, v] of Object.entries(shape)) {
@@ -289,7 +344,14 @@ function stripParams(shape) {
 }
 
 // ─── Instructions ────────────────────────────────────────────────
-export const HOSTED_INSTRUCTIONS = `
+/** How a result's size is advertised (instructions and tool descriptions), from the active limits. */
+function sizeLimitText({ budget, inlineMax }) {
+  return `Each result is one message of at most ${budget.toLocaleString('en-US')} bytes (images and PDFs travel as base64 inside it, so about ${formatBytes(inlineMax)} of image or PDF data at most). Larger outputs are withheld with a note saying what was left out and what to ask for instead`;
+}
+
+/** The hosted server instructions for the active limits (budget = policy.maxMessageBytes). */
+export function hostedInstructions(limits) {
+  return `
 PageBolt runs web capture and browser automation in its cloud browser. This is PageBolt's hosted MCP endpoint: it acts with the API key of this connection, writes no files, and returns hosted links (which expire) instead of files.
 
 ## Which tool
@@ -323,17 +385,21 @@ Text from third-party pages (observe_page, inspect_page, act_on_page, page metad
 - Use blockBanners:true on almost every capture; add blockAds, blockChats and blockTrackers for fully clean shots.
 - Max 2 evaluate (JavaScript) steps per sequence/video. run_sequence needs at least one screenshot/pdf/diff step.
 - Pages behind a login: cookies/authState, headers or authorization.
-- Images, audio and embedded documents larger than 4 MiB are not returned inline (one limit for every tool).
+- ${sizeLimitText(limits)}.
 `.trim();
+}
 
-const HOSTED_DESCRIPTIONS = {
-  generate_pdf: 'Render a URL or HTML to PDF (paper size, margins, headers/footers, page ranges, scale). Returns a signed download link (resource link, expires) when PageBolt hosts the file, otherwise the PDF embedded in the result (up to 4 MiB). Writes no files. Costs 1 request.',
-  take_screenshot: 'Capture a screenshot of a URL, HTML, or Markdown content. Supports device emulation, ad/chat/tracker blocking, metadata extraction, geolocation, timezone, styling (macOS/Windows frames, gradient/glass backgrounds, shadows), and more. Returns the image inline (PNG, JPEG, or WebP; up to 4 MiB). Costs 1 request.',
+/** Instructions with the default limits. */
+export const HOSTED_INSTRUCTIONS = hostedInstructions({ budget: DEFAULT_MESSAGE_BYTES, inlineMax: Math.min(INLINE_MAX_BYTES, inlineCapacityBytes(DEFAULT_MESSAGE_BYTES)) });
+
+const hostedDescriptions = ({ inlineMax }) => ({
+  generate_pdf: `Render a URL or HTML to PDF (paper size, margins, headers/footers, page ranges, scale). Returns a signed download link (resource link, expires) when PageBolt hosts the file, otherwise the PDF embedded in the result (up to ${formatBytes(inlineMax)}). Writes no files. Costs 1 request.`,
+  take_screenshot: `Capture a screenshot of a URL, HTML, or Markdown content. Supports device emulation, ad/chat/tracker blocking, metadata extraction, geolocation, timezone, styling (macOS/Windows frames, gradient/glass backgrounds, shadows), and more. Returns the image inline (PNG, JPEG, or WebP; up to ${formatBytes(inlineMax)}). Costs 1 request.`,
   record_video: `Record a professional demo video of a multi-step browser automation sequence (MP4/WebM/GIF with cursor highlighting, click effects, step notes, browser frame, backgrounds, narration). Enqueues a render job, waits up to wait_s seconds (max ${HOSTED_MAX_WAIT_S}) and returns {job_id, status, poll_after_s}; when it is done, the result carries a signed download link (expires within 1 hour; get_job gives a fresh one). If still rendering, call get_job with job_id and wait_s. Identical arguments return the same job (no second render or charge). Costs 3 API requests, charged only on success. BEST PRACTICE: 5-15 action steps, no wait steps between actions (pace handles timing), no zoom unless asked.`,
   get_job: `Get one async job by id (e.g. a record_video render): its status, the error if it failed, and when completed its output with a FRESH signed download link (expires within 1 hour). wait_s (max ${HOSTED_MAX_WAIT_S}) waits server-side for the job to finish before answering. Job status requests may count toward your plan's requests: prefer one call with wait_s over many short polls.`,
   list_jobs: 'List recent async jobs (e.g. videos enqueued by record_video): id, type, status, timestamps; failed jobs\' errors (untrusted). Use get_job for one job\'s output and a fresh download link. Job status requests may count toward your plan\'s requests.',
   list_elevenlabs_voices: 'List the voices in the user\'s OWN ElevenLabs account (bring your own key), to pick audioGuide.elevenlabs.voiceId for record_video with provider "elevenlabs". The key comes from the X-ElevenLabs-Key header of this MCP connection; PageBolt uses it for this call only and never stores it. Free.',
-};
+});
 
 // ─── The profile ────────────────────────────────────────────────
 /**
@@ -344,8 +410,15 @@ const HOSTED_DESCRIPTIONS = {
 export function hostedProfile(h) {
   const { callApi, reportProgress, noteFacts, sleep, callContext, acceptedBodyError, wrapUntrusted, requestContext } = h;
   const { obj, S, N, ANY, arr, UNTRUSTED_NOTICE, TOOL_META, imageMimeType, videoMimeType } = h;
-  /** The one inline limit for every tool (per binary item). */
-  const inlineMax = h.inlineMaxBytes || INLINE_MAX_BYTES;
+  /** The outgoing message budget (serialized JSON-RPC message, bytes): policy.maxMessageBytes. */
+  const budget = h.maxMessageBytes || DEFAULT_MESSAGE_BYTES;
+  /**
+   * The one inline limit for every tool (per binary item): policy.inlineMaxBytes
+   * (default 4 MiB), never more than the message budget can carry as base64.
+   */
+  const inlineMax = Math.min(h.inlineMaxBytes || INLINE_MAX_BYTES, inlineCapacityBytes(budget));
+  const limits = { budget, inlineMax };
+  const descriptions = hostedDescriptions(limits);
 
   /** Same trust signal as the text: the notice whenever page-derived strings are present. */
   const withNotice = (sc, present) => (present ? { untrusted_content: UNTRUSTED_NOTICE, ...sc } : sc);
@@ -415,6 +488,21 @@ export function hostedProfile(h) {
       },
     },
   };
+
+  // structuredContent as decided by the message budget (withMessageBudget),
+  // per result object; runTool reads it through meta.structured. Every hosted
+  // output schema gains `withheld` (what was left out of the result, and why).
+  const budgeted = new WeakMap();
+  for (const [name, meta] of Object.entries(toolMeta)) {
+    if (!meta || !meta.output || !meta.structured) continue;
+    const raw = meta.structured;
+    toolMeta[name] = {
+      ...meta,
+      output: meta.output.extend({ withheld: S().describe('What was left out of this result to fit one message, and why (present only when something was).').optional() }),
+      structured: (c, args, result) => (budgeted.has(result) ? budgeted.get(result) : raw(c, args, result)),
+      rawStructured: raw,
+    };
+  }
 
   // ── Shared pieces ──
   const isTerminal = (s) => s === 'completed' || s === 'failed';
@@ -525,7 +613,7 @@ export function hostedProfile(h) {
         facts.delivery = 'inline';
       } else {
         return {
-          content: [{ type: 'text', text: `Screenshot error: the image (${formatBytes(size)}) is larger than the ${formatBytes(inlineMax)} this endpoint returns inline, and PageBolt did not provide a hosted link for it. The capture was made and counted as 1 request. Retry with format "jpeg" or "webp" and a lower quality, a smaller viewport or deviceScaleFactor, or without fullPage.` }],
+          content: [{ type: 'text', text: `Screenshot error: the image (${formatBytes(size)}) is larger than the ${formatBytes(inlineMax)} this endpoint returns inline (one result is at most ${budget.toLocaleString('en-US')} bytes, and it travels as base64), and PageBolt did not provide a hosted link for it. The capture was made and counted as 1 request. Retry with format "jpeg" or "webp" and a lower quality, a smaller viewport or deviceScaleFactor, or without fullPage.` }],
           isError: true,
         };
       }
@@ -572,7 +660,7 @@ export function hostedProfile(h) {
         };
       }
       return {
-        content: [{ type: 'text', text: `PDF error: the PDF (${formatBytes(size)}) is larger than the ${formatBytes(inlineMax)} this endpoint returns inline, and PageBolt did not provide a hosted link for it. It was generated and counted as 1 request. Retry with fewer pages (pageRanges) or a smaller scale.` }],
+        content: [{ type: 'text', text: `PDF error: the PDF (${formatBytes(size)}) is larger than the ${formatBytes(inlineMax)} this endpoint returns inline (one result is at most ${budget.toLocaleString('en-US')} bytes, and it travels as base64), and PageBolt did not provide a hosted link for it. It was generated and counted as 1 request. Retry with fewer pages (pageRanges) or a smaller scale.` }],
         isError: true,
       };
     } catch (err) {
@@ -826,6 +914,64 @@ export function hostedProfile(h) {
     };
   }
 
+  /** Per-tool advice appended to a truncation note. */
+  const ASK_FOR_LESS = {
+    inspect_page: 'Ask for less: observe_page with a lower maxElements, or inspect a smaller page or HTML fragment.',
+    observe_page: 'Ask for less: a lower maxElements, or no includeContent / includeAriaTree / includeScreenshot.',
+    run_sequence: 'Ask for less: fewer screenshot/pdf steps per call, or no observeAfterEachStep.',
+    act_on_page: 'Ask for less: a lower maxSteps.',
+    export_sequence: 'Ask for less: fewer steps per call.',
+    import_agent_trace: 'Ask for less: a shorter trace per call.',
+  };
+
+  /**
+   * The outgoing message budget, applied to every hosted tool's result after
+   * the inline limit (delivery/hosted.mjs fitMessage): the final JSON-RPC
+   * message, structuredContent and request id included, stays within
+   * `budget` bytes. structuredContent is computed here exactly as runTool
+   * would (same inputs, same shaping) and handed to runTool through
+   * meta.structured, so what is measured is what is sent.
+   */
+  function withMessageBudget(name, handler) {
+    return async (params, extra) => {
+      const result = await handler(params, extra);
+      if (!result || !Array.isArray(result.content)) return result;
+      const ctx = callContext.getStore();
+      const meta = toolMeta[name];
+      // runTool appends guidance with the API's billing URL to an error: keep
+      // that inside the reserved bytes (it falls back to <baseUrl>/settings#billing).
+      const api = result.isError && ctx && ctx.lastApiError && ctx.lastApiError.api;
+      if (api && typeof api === 'object') {
+        for (const k of ['upgrade_url', 'checkout_url']) {
+          if (typeof api[k] === 'string' && api[k].length > 2048) delete api[k];
+        }
+      }
+      let structured;
+      if (!result.isError && ctx && meta && meta.output && meta.rawStructured) {
+        const last = (prefix) => {
+          for (let i = ctx.responses.length - 1; i >= 0; i--) {
+            if (ctx.responses[i].endpoint.startsWith(prefix)) return ctx.responses[i].data || {};
+          }
+          return {};
+        };
+        try {
+          structured = conformTo(meta.output, meta.rawStructured({ last, responses: ctx.responses, facts: ctx.facts }, params || {}, result) || {});
+        } catch {
+          structured = undefined;
+        }
+        if (!structured || !meta.output.safeParse(structured).success) structured = {};
+      }
+      const fit = fitMessage(
+        { content: result.content, structured, isError: result.isError },
+        { budget, id: extra ? extra.requestId : null, binaryProduct: BINARY_PRODUCT.has(name), textFirst: !BINARY_PRODUCT.has(name), askForLess: ASK_FOR_LESS[name] || '' },
+      );
+      const out = { ...result, content: fit.content };
+      if (fit.isError) out.isError = true;
+      if (structured !== undefined) budgeted.set(out, fit.structured);
+      return out;
+    };
+  }
+
   const WAIT_S = () => z.number().int().min(0).max(HOSTED_MAX_WAIT_S);
 
   /** toolRegistrar hook: drop, replace or tighten each tool for hosted mode. */
@@ -857,12 +1003,12 @@ export function hostedProfile(h) {
     }
     return {
       name: def.name,
-      description: HOSTED_DESCRIPTIONS[def.name] || def.description,
+      description: descriptions[def.name] || def.description,
       // handler wrapped below: one inline limit for every tool
 
       // Strict: an argument the hosted tool does not define (saveTo, session_id, ...) is refused, not ignored.
       inputSchema: deepStrict(z.object(shape)),
-      handler: withInlineLimit(def.name, handler),
+      handler: withMessageBudget(def.name, withInlineLimit(def.name, handler)),
     };
   }
 
@@ -882,5 +1028,5 @@ export function hostedProfile(h) {
     };
   }
 
-  return { adaptTool, adaptPrompt, toolMeta, instructions: HOSTED_INSTRUCTIONS };
+  return { adaptTool, adaptPrompt, toolMeta, instructions: hostedInstructions(limits) };
 }

@@ -384,7 +384,20 @@ export function createHttpClient(cfg) {
       if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) throw new Error(`redirect (${res.status}) refused`);
       if (!policy.bodyDeadline) clearTimeout(timer);
       if (policy.maxResponseBytes) capBody(res, policy.maxResponseBytes);
-      return guardBody(res, { signal: controller.signal, release: dispose, abortError: () => new Error(`timed out after ${ms / 1000}s`) });
+      guardBody(res, { signal: controller.signal, release: dispose, abortError: () => new Error(`timed out after ${ms / 1000}s`) });
+      // The text goes out in one message: a document whose JSON-escaped form
+      // does not fit policy.maxMessageBytes (less 4 KiB of envelope) is refused,
+      // and the caller answers with its embedded fallback.
+      if (policy.maxMessageBytes > 0 && typeof res.text === 'function') {
+        const read = res.text;
+        const max = policy.maxMessageBytes - 4096;
+        res.text = async () => {
+          const t = await read();
+          if (Buffer.byteLength(JSON.stringify(t), 'utf8') > max) throw tooLargeError(max);
+          return t;
+        };
+      }
+      return res;
     } catch (err) {
       dispose();
       throw err;

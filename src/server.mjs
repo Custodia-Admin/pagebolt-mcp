@@ -892,6 +892,7 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext, 
     callApi: http.callApi, reportProgress, noteFacts, sleep, callContext, acceptedBodyError, wrapUntrusted: framing.wrapUntrusted,
     requestContext: rc,
     inlineMaxBytes: overrides && overrides.inlineMaxBytes,
+    maxMessageBytes: overrides && overrides.maxMessageBytes,
     obj, S, N, ANY, arr, UNTRUSTED_NOTICE, TOOL_META, imageMimeType, videoMimeType,
   });
   return {

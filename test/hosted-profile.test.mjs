@@ -7,6 +7,11 @@ import { createHash } from 'node:crypto';
 import { createPageboltServer } from '../src/server.mjs';
 import { createHttpClient } from '../src/http.mjs';
 import { hostedTimeoutMs, hostedHttpPolicy, idempotencyKeyFor, HOSTED_MAX_WAIT_S, HOSTED_MAX_RESPONSE_BYTES } from '../src/modes/hosted.mjs';
+import { formatBytes } from '../src/delivery/hosted.mjs';
+
+// Review round 2: the default message budget (900,000 bytes) carries this much image/PDF inline.
+const DEFAULT_MESSAGE_BYTES = 900_000;
+const inlineCapacityBytes = (budget) => Math.floor(((budget - 4096 - 2048) * 3) / 4);
 import { withServer, stubApi, reply, textOf, HOSTED_CALLS, HOSTED_KEY } from './helpers/hosted.mjs';
 
 const STEPS = [{ action: 'navigate', url: 'https://example.com' }];
@@ -136,9 +141,12 @@ test('4: generate_pdf against an API without hosted PDFs embeds the PDF (<= 4 MB
 });
 
 // ─── 5. take_screenshot ───────────────────────────────────────────
-test('5: take_screenshot returns the image inline up to 4 MB, and refuses to inline a larger one', async () => {
-  const big = Buffer.alloc(4 * 1024 * 1024 + 1, 1).toString('base64');
-  const exact = Buffer.alloc(4 * 1024 * 1024, 1).toString('base64');
+// Review round 2: the per-item inline limit is 4 MiB or what the 900,000-byte
+// message budget can carry as base64, whichever is smaller (here the budget).
+const INLINE_CAP = inlineCapacityBytes(DEFAULT_MESSAGE_BYTES);
+test('5: take_screenshot returns the image inline up to the inline limit, and refuses to inline a larger one', async () => {
+  const big = Buffer.alloc(INLINE_CAP + 1, 1).toString('base64');
+  const exact = Buffer.alloc(INLINE_CAP, 1).toString('base64');
   let payload = exact;
   await withServer({ handler: () => reply({ data: payload, size_bytes: Buffer.from(payload, 'base64').length, duration_ms: 1 }) }, async (client) => {
     const ok = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
@@ -148,7 +156,7 @@ test('5: take_screenshot returns the image inline up to 4 MB, and refuses to inl
     const tooBig = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
     assert.equal(tooBig.isError, true);
     assert.ok(!tooBig.content.some((c) => c.type === 'image'));
-    assert.match(textOf(tooBig), /larger than the 4 MiB/);
+    assert.match(textOf(tooBig), new RegExp(`larger than the ${formatBytes(INLINE_CAP).replace('.', '\\.')}`));
   });
 });
 
@@ -615,8 +623,9 @@ test('api-docs (hosted): a normal docs body is returned', async () => {
   assert.equal(r.text, '# PageBolt docs');
 });
 
-// ─── Review round 1: one inline limit (4 MiB) for every tool ─────
-const MiB4 = 4 * 1024 * 1024;
+// ─── Review round 1: one inline limit for every tool ──────────────
+// (round 2: 4 MiB, capped by what the message budget carries: INLINE_CAP)
+const MiB4 = INLINE_CAP;
 const b64 = (n) => Buffer.alloc(n, 7).toString('base64');
 function bigImageApi(n) {
   return (call) => {
@@ -639,19 +648,19 @@ const IMAGE_TOOLS = [
 const binaryBytes = (r) => r.content.filter((c) => c.type === 'image' || c.type === 'audio').map((c) => Buffer.from(c.data, 'base64').length)
   .concat(r.content.filter((c) => c.type === 'resource' && c.resource.blob).map((c) => Buffer.from(c.resource.blob, 'base64').length));
 
-test('inline limit: no hosted tool returns an inline image above 4 MiB; exactly 4 MiB is returned', async () => {
+test('inline limit: no hosted tool returns an inline image above the inline limit; exactly the limit is returned', async () => {
   for (const [name, args] of IMAGE_TOOLS) {
     await withServer({ handler: bigImageApi(MiB4 + 1) }, async (client) => {
       const r = await client.callTool({ name, arguments: args });
       assert.ok(binaryBytes(r).every((n) => n <= MiB4), `${name}: returned ${binaryBytes(r)} bytes inline`);
-      assert.match(textOf(r), /4 MiB/, `${name}: the withheld note names the limit`);
+      assert.ok(textOf(r).includes(formatBytes(MiB4)), `${name}: the withheld note names the limit`);
       if (name === 'observe_page') assert.notEqual(r.isError, true, 'observe_page keeps its text view');
       else assert.equal(r.isError, true, `${name}: nothing usable left`);
     });
     await withServer({ handler: bigImageApi(MiB4) }, async (client) => {
       const r = await client.callTool({ name, arguments: args });
       assert.notEqual(r.isError, true, `${name}: ${textOf(r).slice(0, 200)}`);
-      assert.ok(binaryBytes(r).includes(MiB4), `${name}: the 4 MiB image is returned`);
+      assert.ok(binaryBytes(r).includes(MiB4), `${name}: the image at the limit is returned`);
     });
   }
 });
