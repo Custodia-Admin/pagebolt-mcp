@@ -367,5 +367,29 @@ export function createHttpClient(cfg) {
     throw lastError;
   }
 
-  return { callApi, requireApiKey };
+  /**
+   * Unkeyed GET of a public document on the API origin (the api-docs
+   * resource). With a policy (hosted): the policy deadline (kept through the
+   * body when policy.bodyDeadline), the response cap, no redirects, no retry,
+   * no API key. Without a policy (stdio): the plain fetch it always was.
+   */
+  async function fetchPublic(url) {
+    if (!policy) return doFetch(url);
+    const ms = policy.timeoutMs(new URL(url).pathname, 'GET');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    const dispose = () => { clearTimeout(timer); if (!controller.signal.aborted) controller.abort(); };
+    try {
+      const res = await doFetch(url, { method: 'GET', headers: { 'user-agent': userAgent }, signal: controller.signal, redirect: 'manual' });
+      if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) throw new Error(`redirect (${res.status}) refused`);
+      if (!policy.bodyDeadline) clearTimeout(timer);
+      if (policy.maxResponseBytes) capBody(res, policy.maxResponseBytes);
+      return guardBody(res, { signal: controller.signal, release: dispose, abortError: () => new Error(`timed out after ${ms / 1000}s`) });
+    } catch (err) {
+      dispose();
+      throw err;
+    }
+  }
+
+  return { callApi, requireApiKey, fetchPublic };
 }

@@ -875,7 +875,8 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext, 
     hosted: true,
     apiKey,
     baseUrl,
-    fetch: pinnedFetch,
+    // Only the api-docs resource fetches outside callApi: same deadline, cap and redirect rule.
+    fetch: http.fetchPublic,
     callApi: http.callApi,
     // Never used by a hosted handler (record_video and get_job are replaced);
     // present so registerTools' shared closure has every name it expects.

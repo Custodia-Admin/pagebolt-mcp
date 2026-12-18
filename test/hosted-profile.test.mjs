@@ -576,3 +576,41 @@ test('policy option: only limit fields, only in hosted mode, validated', () => {
   assert.throws(() => createPageboltServer({ apiKey: 'k', policy: { maxResponseBytes: 10 } }), /hosted/);
   createPageboltServer({ ...ok, policy: { acceptedBodyMs: 1000, bodyDeadline: false } });
 });
+
+// ─── Review round 1: api-docs goes through the policy deadline and cap ─
+async function readDocs(fetchImpl, policy) {
+  const server = createPageboltServer({ apiKey: 'k', mode: 'hosted', baseUrl: 'http://api.test', fetch: fetchImpl, policy });
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 't', version: '0' });
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  try {
+    const started = Date.now();
+    const r = await client.readResource({ uri: 'pagebolt://api-docs' });
+    return { text: r.contents[0].text, ms: Date.now() - started };
+  } finally {
+    await client.close();
+    await server.close();
+  }
+}
+
+test('api-docs (hosted): an over-cap docs body is not read; the embedded fallback is returned', async () => {
+  const inits = [];
+  const r = await readDocs(async (url, init) => { inits.push(init); return new Response('D'.repeat(5000), { status: 200 }); }, { maxResponseBytes: 1024 });
+  assert.match(r.text, /Full API docs available at/);
+  assert.equal(inits[0].redirect, 'manual');
+  assert.ok(!('x-api-key' in (inits[0].headers || {})), 'the docs request carries no API key');
+});
+
+test('api-docs (hosted): a stalled docs body is cut at the policy deadline', async () => {
+  const stalled = () => new Response(new ReadableStream({ start() {} }), { status: 200 });
+  const r = await readDocs(async () => stalled(), { timeoutMs: () => 100 });
+  assert.match(r.text, /Full API docs available at/);
+  assert.ok(r.ms < 2000, `took ${r.ms} ms`);
+});
+
+test('api-docs (hosted): a normal docs body is returned', async () => {
+  const r = await readDocs(async () => new Response('# PageBolt docs', { status: 200 }));
+  assert.equal(r.text, '# PageBolt docs');
+});
