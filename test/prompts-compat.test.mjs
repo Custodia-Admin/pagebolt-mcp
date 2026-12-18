@@ -1,6 +1,6 @@
 // prompts/get with missing or invalid arguments must fail exactly as on base
 // 31fb519 (SDK 1.26): JSON-RPC -32602 whose message carries the zod issue list
-// as JSON. SDK >= 1.27 reformats it ("Required at url") and treats omitted
+// as JSON. SDK >= 1.30 reformats it ("Required at url") and >= 1.32 treats omitted
 // arguments as {}; src/index.mjs keepLegacyPromptErrors restores 1.26's error.
 //
 // The expected answers were recorded from base over real stdio

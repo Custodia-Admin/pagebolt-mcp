@@ -91,7 +91,7 @@ test('stdio: a slow HTTP body is read to the end, as on base (the request deadli
 });
 
 // ── Large stdio messages ─────────────────────────────────────────────────
-// Base 31fb519 (SDK 1.26) read stdio messages of any size; SDK >= 1.27 closes
+// Base 31fb519 (SDK 1.26) read stdio messages of any size; SDK >= 1.30 closes
 // the transport above 10 MiB. This server's transport reads messages of any
 // size, like base: no limit and no -32600 refusal (an earlier 31 MiB limit
 // refused valid calls that base served, e.g. an og-image call with extra _meta

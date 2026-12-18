@@ -2,7 +2,7 @@
 //
 // The same behaviour as base 31fb519's SDK 1.26 StdioServerTransport (one
 // JSON-RPC message per line on stdin/stdout), with one difference that keeps
-// it that way under SDK 1.32: messages of ANY size are read. SDK >= 1.27's own
+// it that way under SDK 1.32: messages of ANY size are read. SDK >= 1.30's own
 // transport closes itself once its read buffer passes 10 MiB, so one big
 // inline-HTML request silenced the server. Chunks are kept in a list and
 // joined once per line, so reading a large message costs linear time.

@@ -926,11 +926,11 @@ function createConfiguredServer() {
 }
 
 /**
- * SDK >= 1.27 reformats input-validation errors ("... at steps"). Callers saw
+ * SDK >= 1.30 reformats input-validation errors ("... at steps"). Callers saw
  * SDK 1.26's text (the zod issue list as JSON) until now, so rebuild exactly
  * that message. Falls back to the SDK's own error if anything is unexpected.
  *
- * SDK >= 1.27 also treats an OMITTED `arguments` member as {} (1.26 validated
+ * SDK >= 1.32 also treats an OMITTED `arguments` member as {} (1.26 validated
  * the missing value itself and refused the call on every tool). Without this,
  * a bare tools/call would now run tools whose inputs are all optional (e.g.
  * POST /api/v1/sessions, POST /api/v1/og-image). Keep the 1.26 refusal: parse
@@ -963,7 +963,7 @@ function keepLegacyValidationErrors(srv) {
 /**
  * prompts/get, same idea as keepLegacyValidationErrors: SDK 1.26 parsed the
  * `arguments` as sent (an omitted member is refused) and reported the zod
- * issue list as JSON; SDK >= 1.27 parses `arguments ?? {}` and reformats the
+ * issue list as JSON; SDK >= 1.32 parses `arguments ?? {}` and >= 1.30 reformats the
  * issues ("Required at url"). Validate first exactly as 1.26 did and throw its
  * error; valid arguments go on to the SDK's own handler unchanged. A request
  * the protocol schema itself refuses (e.g. a non-string argument value) goes
@@ -2878,7 +2878,7 @@ export function createSandboxServer() {
 
 // ─── Start ──────────────────────────────────────────────────────
 async function main() {
-  // Not the SDK's StdioServerTransport: SDK >= 1.27 closes it once an incoming
+  // Not the SDK's StdioServerTransport: SDK >= 1.30 closes it once an incoming
   // message passes 10 MiB, while 1.17.1 (SDK 1.26) read messages of any size.
   // src/stdio-transport.mjs has no size limit (see there).
   const transport = new PageBoltStdioTransport();
