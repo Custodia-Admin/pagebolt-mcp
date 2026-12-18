@@ -4,6 +4,17 @@
 #   Org: Custodia-Admin
 #   Repo: pagebolt-mcp
 #   Workflow filename: publish.yml
+#
+# Two jobs, so that no dependency or test code ever runs next to the OIDC
+# token that can publish the package:
+#   build   — packs the tarball from the clean checkout BEFORE installing
+#             anything, uploads it and records its sha256, then runs npm ci +
+#             npm test and checks the tarball matches the tested tree.
+#             contents: read only; no id-token.
+#   publish — id-token: write. No checkout, no npm ci, no repo code: it
+#             downloads the tarball, verifies the sha256 recorded by `build`,
+#             and runs `npm publish <tarball> --provenance --ignore-scripts`.
+# Guarded by test/publish-workflow.test.mjs.
 name: Publish to npm
 
 on:
@@ -11,23 +22,50 @@ on:
     types: [published]
   workflow_dispatch:
 
-permissions:
-  id-token: write   # required for npm Trusted Publishing (OIDC)
-  contents: read
+# Nothing by default; each job asks for exactly what it needs.
+permissions: {}
 
 jobs:
-  publish:
+  build:
+    name: Pack, install, test (no publish credentials)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-          registry-url: 'https://registry.npmjs.org'
 
-      - name: Ensure npm supports Trusted Publishing
-        run: npm install -g npm@latest
+      # Pack first, from the clean checkout, before any dependency code runs,
+      # so nothing installed later can alter what gets published.
+      - name: Pack
+        id: pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pack" --json > "$RUNNER_TEMP/pack.json"
+          # npm 10 prints an array, npm 12 an object keyed by package name.
+          tarball=$(node -e 'const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const a = Array.isArray(j) ? j : Object.values(j); if (a.length !== 1) process.exit(1); process.stdout.write(a[0].filename)' "$RUNNER_TEMP/pack.json")
+          case "$tarball" in */*|''|*$'\n'*) echo "::error::unexpected tarball name"; exit 1 ;; esac
+          sha256=$(sha256sum "$RUNNER_TEMP/pack/$tarball" | cut -d' ' -f1)
+          echo "Packed $tarball sha256=$sha256"
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/pack/${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Install dependencies
         run: npm ci
@@ -35,5 +73,63 @@ jobs:
       - name: Test
         run: npm test
 
+      # The published files must be byte-identical to the files the tests ran against.
+      - name: Tarball matches the tested tree
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+          SHA256: ${{ steps.pack.outputs.sha256 }}
+        run: |
+          echo "$SHA256  $RUNNER_TEMP/pack/$TARBALL" | sha256sum -c -
+          rm -rf "$RUNNER_TEMP/unpacked" && mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP/pack/$TARBALL" -C "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP/unpacked/package"
+          find . -type f | sort > "$RUNNER_TEMP/files.txt"
+          while IFS= read -r f; do
+            cmp -s "$f" "$GITHUB_WORKSPACE/$f" || { echo "::error::$f differs from the tested tree"; exit 1; }
+          done < "$RUNNER_TEMP/files.txt"
+          echo "Tarball contents match the tested tree ($(wc -l < "$RUNNER_TEMP/files.txt") files)."
+
+  publish:
+    name: Publish the tested tarball with provenance
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write   # required for npm Trusted Publishing (OIDC) and provenance
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted Publishing needs npm >= 11.5.1; Node 22 bundles npm 10.
+      # Pinned version (was npm@latest), lifecycle scripts off.
+      - name: Pinned npm with Trusted Publishing support
+        run: |
+          npm install -g npm@11.21.3 --ignore-scripts
+          npm --version
+
+      - name: Download tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/pkg
+
+      - name: Verify sha256
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/pkg"
+          shopt -s nullglob dotglob
+          files=(*)
+          if [ "${#files[@]}" != "1" ] || [ ! -f "$TARBALL" ]; then
+            echo "::error::expected exactly one file, $TARBALL"; ls -la; exit 1
+          fi
+          echo "$SHA256  $TARBALL" | sha256sum -c -
+
       - name: Publish
-        run: npm publish --access public --provenance
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+        run: npm publish "$RUNNER_TEMP/pkg/$TARBALL" --access public --provenance --ignore-scripts
