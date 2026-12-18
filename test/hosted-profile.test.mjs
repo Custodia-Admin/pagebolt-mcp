@@ -190,7 +190,8 @@ test('7: get_job accepts wait_s up to 30, asks for a signed link, and returns a 
     assert.match(calls[0].url, /\/api\/v1\/jobs\/job_1\?wait=30&sign=1$/);
     assert.match(calls[1].url, /\/api\/v1\/jobs\/job_1\?sign=1$/);
     assert.notEqual(r1.structuredContent.output.download_url, r2.structuredContent.output.download_url);
-    assert.match(textOf(r2), /Download: https:\/\/pagebolt\.dev\/v\/vid_1\/file\?token=signed2/);
+    assert.equal(r2.content.find((c) => c.type === 'resource_link').uri, 'https://pagebolt.dev/v/vid_1/file?token=signed2');
+    assert.doesNotMatch(textOf(r2), /token=/, 'the signed link is never in text (F-6)');
     assert.ok(r1.structuredContent.output.download_expires_at);
     assert.ok(!('file_url' in r1.structuredContent.output), 'file_url (cookie-only) is not handed out');
     const tooLong = await client.callTool({ name: 'get_job', arguments: { job_id: 'job_1', wait_s: 31 } });

@@ -29,10 +29,12 @@ export function resourceLink(uri, name, mimeType, expiresAt, size) {
   return item;
 }
 
-/** Text lines for a signed link, if the output carries one. */
-export function signedLinkLines(o, indent = '', refresh = ' (call get_job for a fresh link)') {
-  if (!o || typeof o.download_url !== 'string') return [];
-  const lines = [`${indent}Download: ${o.download_url}`];
-  if (o.download_expires_at) lines.push(`${indent}Link expires: ${o.download_expires_at}${refresh}`);
-  return lines;
+/**
+ * Text pointer to a signed link. The link itself never appears in text (it is
+ * a bearer credential, and text blocks may sit next to page-derived text): it
+ * is only in the resource_link item and in structuredContent.
+ */
+export function linkPointerLine(url, expiresAt, indent = '') {
+  if (typeof url !== 'string') return [];
+  return [`${indent}Download: signed link in the resource link of this result${expiresAt ? ` (expires ${expiresAt})` : ''}`];
 }

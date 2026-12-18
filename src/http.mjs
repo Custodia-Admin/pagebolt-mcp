@@ -214,6 +214,7 @@ export function guardBody(res, { signal, release, abortError, ctx, endpoint, met
  *   maxResponseBytes: number     response body byte cap (0/absent: none)
  *   retryAfterError(err, method) whether a failed attempt is retried (once)
  *   extraHeaders: object|null    added to every request (X-Forwarded-For)
+ *   frameApiText(msg)            frames the text of a JSON API error (untrusted, random tag)
  *   and redirects are never followed (redirect: 'manual', a 3xx is an error).
  */
 export function createHttpClient(cfg) {
@@ -323,6 +324,8 @@ export function createHttpClient(cfg) {
           // Surface structured fields from PageBolt's clearer browser errors
           if (errJson.code) errorMsg += ` [${errJson.code}]`;
           if (errJson.hint) errorMsg += ` Hint: ${errJson.hint}`;
+          // hosted: API error text may echo page content; frame it inline.
+          if (policy && policy.frameApiText) errorMsg = policy.frameApiText(errorMsg);
         } catch (readErr) {
           if (controller.signal.aborted) throw abortError();
           if (readErr && readErr.tooLarge) throw readErr;

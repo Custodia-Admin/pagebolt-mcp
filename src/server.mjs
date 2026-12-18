@@ -28,7 +28,7 @@ import {
   acceptedBodyError, createHttpClient, REQUEST_TIMEOUT_MS,
 } from './http.mjs';
 import { saveLocalFile } from './delivery/local.mjs';
-import { hostedProfile, hostedTimeoutMs, hostedHttpPolicy, checkHostedOptions } from './modes/hosted.mjs';
+import { hostedProfile, hostedTimeoutMs, hostedHttpPolicy, checkHostedOptions, makeUntrustedFraming } from './modes/hosted.mjs';
 
 // Single source of truth for the version: package.json (also read by server.json's
 // release check, see test/metadata.test.mjs). The fallback only matters for
@@ -815,6 +815,7 @@ function buildConfig({ apiKey, baseUrl, mode, userAgent, fetch, requestContext }
     requestTimeoutMs,
     elevenLabsKey,
     elevenLabsRouting: (apiParams) => elevenLabsRouting(apiParams, elevenLabsKey),
+    wrapUntrusted,
   };
   return {
     mode,
@@ -837,6 +838,10 @@ function buildConfig({ apiKey, baseUrl, mode, userAgent, fetch, requestContext }
  */
 function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext }) {
   const rc = checkHostedOptions({ apiKey, baseUrl, requestContext });
+  // Untrusted-content framing with a random tag per tool call (port of
+  // fix/mcp-security 86f3900 / e9be8e0, hosted only; stdio keeps its framing
+  // until #11 lands): page text cannot guess the END marker.
+  const framing = makeUntrustedFraming(callContext);
   // Every request of a hosted server (API calls and the api-docs resource)
   // goes out with redirect: 'manual': nothing is ever sent to a second host.
   const pinnedFetch = (url, init = {}) => fetch(url, { ...init, redirect: 'manual' });
@@ -847,7 +852,7 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext }
     fetch: pinnedFetch,
     missingKeyMessage: 'This hosted PageBolt MCP connection has no API key.',
     // Every hosted deadline, cap and retry rule (src/modes/hosted.mjs).
-    policy: hostedHttpPolicy({ clientIp: rc.clientIp }),
+    policy: hostedHttpPolicy({ clientIp: rc.clientIp, frameApiText: framing.frameApiText }),
   });
   const deps = {
     mode: 'hosted',
@@ -862,9 +867,10 @@ function buildHostedConfig({ apiKey, baseUrl, userAgent, fetch, requestContext }
     requestTimeoutMs: () => hostedTimeoutMs('/api/v1'),
     elevenLabsKey: () => rc.elevenLabsKey || null,
     elevenLabsRouting: (apiParams) => elevenLabsRouting(apiParams, () => rc.elevenLabsKey || null),
+    wrapUntrusted: framing.wrapUntrusted,
   };
   const profile = hostedProfile({
-    callApi: http.callApi, reportProgress, noteFacts, sleep, callContext, acceptedBodyError, wrapUntrusted,
+    callApi: http.callApi, reportProgress, noteFacts, sleep, callContext, acceptedBodyError, wrapUntrusted: framing.wrapUntrusted,
     requestContext: rc,
     obj, S, N, ANY, arr, UNTRUSTED_NOTICE, TOOL_META, imageMimeType, videoMimeType,
   });
@@ -961,6 +967,8 @@ function cancelAnyRequestId(srv) {
 function registerTools(server, deps) {
 const {
   callApi, pollJob, elevenLabsKey, elevenLabsRouting, requestTimeoutMs, fetch,
+  // stdio: the module's static framing (unchanged); hosted: per-call random tags.
+  wrapUntrusted,
   apiKey: API_KEY,
 } = deps;
 
