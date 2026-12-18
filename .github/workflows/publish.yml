@@ -122,7 +122,9 @@ jobs:
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
           cd "$RUNNER_TEMP/pkg"
-          if [ "$(ls -A | wc -l)" != "1" ] || [ ! -f "$TARBALL" ]; then
+          shopt -s nullglob dotglob
+          files=(*)
+          if [ "${#files[@]}" != "1" ] || [ ! -f "$TARBALL" ]; then
             echo "::error::expected exactly one file, $TARBALL"; ls -la; exit 1
           fi
           echo "$SHA256  $TARBALL" | sha256sum -c -
