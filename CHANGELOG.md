@@ -5,11 +5,13 @@ All notable changes to the PageBolt MCP server are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.18.0] - 2026-12-18
 
-Hosted MCP: video status checks respect the wait limit even on retries. The minimum message budget is now 96 KiB so clients can discover every tool. Fitting reference documents and error messages are no longer shortened to reserve space for optional guidance.
+Connect to `https://mcp.pagebolt.dev/mcp` over Streamable HTTP with your existing PageBolt API key as a Bearer token. No local install or OAuth is needed. See the [README](README.md) for Cursor setup and the [PageBolt docs](https://pagebolt.dev/docs) for the full reference.
 
-### Differences for existing callers
+Published to npm as `next`; `latest` remained 1.17.1 at release. For the new stdio features, run `npx -y pagebolt-mcp@1.18.0`.
+
+### Differences for existing stdio callers
 
 Compared with 1.17.1 over real stdio (differential harness, `npm run test:differential`; real MCP SDK client test, `test/sdk-client-e2e.test.mjs`; `test/published-baseline.test.mjs`). "1.17.1" means both the published npm package (commit eeeccbb), installed with SDK 1.26.0 and with 1.32.3, and `main` at 31fb519 (SDK 1.26.0; adds `list_elevenlabs_voices` and ElevenLabs narration). An existing call differs in exactly three ways:
 
@@ -27,16 +29,16 @@ If your 1.17.1 install resolved SDK 1.32 or later (`^1.26.0` allows it; a fresh 
 ### Added
 
 - **MCP SDK 1.32** (`registerTool` / `registerPrompt` / `registerResource`): human **titles** on every tool, prompt and the API-docs resource; `title` and `websiteUrl` in the server info.
-- **Tool annotations** on all 19 tools (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); rationale table in the README.
+- **Tool annotations** on all 19 stdio tools (16 on hosted MCP) (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); rationale table in the README.
 - **Structured output (opt-in)**: `PAGEBOLT_MCP_STRUCTURED=1` adds an `outputSchema` and `structuredContent` to every tool, alongside the unchanged text/image content. Off by default: it travels in the same message as the content, so an answer near the MCP SDK client's 10 MiB stdio read limit (which 1.17.1 delivered) could go over it and be lost.
 - **Progress notifications** for clients that send a `progressToken`: per-poll progress for `record_video` jobs, and a keep-alive every 5 s for any tool waiting on PageBolt. They stop when the call is cancelled.
 - **Cancellation**: a cancelled call aborts its PageBolt request (also while its body is arriving) and stops polling immediately (a cancelled video render still finishes server-side; there is no job-cancel endpoint yet).
 - **Fix-it guidance on API errors**: HTTP 401/402/403/429/5xx error results get one extra `How to fix: ...` text item (key setup, upgrade/top-up link, Retry-After). The original error text is unchanged and stays first; the item is never added when it would bring the answer within 64 KiB of the SDK client's 10 MiB read limit.
 - **`pagebolt-mcp/server`**: a side-effect-free factory, `createPageboltServer({ apiKey, baseUrl, mode, userAgent, fetch, requestContext })`, returning an unconnected `McpServer`. Importing it reads no environment variable and starts nothing; the API key lives in the server instance, so one process can serve several keys. The `pagebolt-mcp` CLI is now a thin wrapper around it (same behaviour).
-- **`mode: 'hosted'`** (for PageBolt's hosted MCP endpoint; the CLI never uses it): no filesystem access (no `saveTo`), hosted links instead of files, `record_video` returns a job handle after a bounded wait (≤ 30 s). Check it with `get_job` rather than resubmitting: duplicate suppression is not guaranteed. Private watch links require owner sign-in. No session tools, strict input schemas, redirects never followed, the ElevenLabs key only from the connection's `X-ElevenLabs-Key` header.
+- **`mode: 'hosted'`** (for PageBolt's hosted MCP endpoint; the CLI never uses it): no filesystem access (no `saveTo`), hosted links instead of files, `record_video` returns a job handle after a bounded wait (≤ 30 s). Check it with `get_job` rather than resubmitting: duplicate suppression is not guaranteed. Private watch links require owner sign-in. No persistent browser sessions, but `run_sequence` and `record_video` still accept `cookies` or `authState` for sites PageBolt can reach. Hosted mode uses strict input schemas, never follows redirects from the PageBolt API and takes the ElevenLabs key only from the connection's `X-ElevenLabs-Key` header.
   - Hosted message budget enforced on the transport: every message is measured as sent (UTF-8 bytes of its JSON) and stays within `policy.maxMessageBytes`, dropping the guidance item first, then answering a fixed bounded error; never more, never a changed id.
   - Hosted request ids are limited to 256 bytes (`hostedAdmission` for hosts: HTTP 400, `-32600`, id null; the server never dispatches a longer id).
-  - `record_video` job polls start at least 5 s apart (start to start) and only with 1 s of the wait left; `wait_s` up to 5 is one poll.
+  - `record_video` polls start at least 5 seconds apart. Set `wait_s: 0` to skip polling or `wait_s` from 1 to 5 for at most one poll. Checking one job with `get_job` is free. Listing jobs with `list_jobs` and successful renders count toward your plan.
 
 ### Changed
 
@@ -45,6 +47,7 @@ If your 1.17.1 install resolved SDK 1.32 or later (`^1.26.0` allows it; a fresh 
 
 ### Fixed
 
+- Hosted video status checks respect the wait limit even on retries. The minimum message budget is now 96 KiB so clients can discover every tool. Reference documents and error messages that fit are no longer shortened to reserve space for optional guidance.
 - SDK 1.30+ closes its stdio server transport once an incoming message passes 10 MiB; this server keeps its own stdio transport (SDK 1.26's behaviour, without a size limit), so messages of any size are read, as with SDK 1.26.
 - SDK 1.30+ reformats validation errors and SDK 1.32+ runs a `tools/call` or `prompts/get` with `arguments` omitted as `{}`; tool and prompt validation errors and the refusal of omitted tool arguments are SDK 1.26's (Differences 4 and 5).
 - Request ids `0` and `""` can be cancelled (the SDK's own handler ignores falsy ids).

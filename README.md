@@ -6,7 +6,7 @@
 
 Take screenshots, generate PDFs, create OG images, inspect pages, and record demo videos directly from your AI coding assistant.
 
-**Works with Claude Desktop, Cursor, Windsurf, Cline, and any MCP-compatible client.**
+[Quick Start](#quick-start) · Connect to hosted PageBolt over Streamable HTTP, or run the MCP server locally over stdio. Both use PageBolt’s cloud browser.
 
 <img width="1280" height="1279" alt="pagebolt-screenshot_1" src="https://github.com/user-attachments/assets/fd21a372-df4d-41cd-baf4-5b6dd6a9a685" />
 
@@ -27,21 +27,47 @@ PageBolt MCP Server connects your AI assistant to [PageBolt's web capture API](h
 - **List device presets** — 25+ devices (iPhone, iPad, MacBook, Galaxy, etc.)
 - **Check usage & track async jobs** — monitor your API quota and long async video renders in real time
 
-All results are returned inline — screenshots appear directly in your chat.
-
 ---
 
 ## Quick Start
 
-### 1. Get a free API key
+### 1. Use your PageBolt API key
 
-Sign up at [pagebolt.dev](https://pagebolt.dev) — the free tier includes 100 requests/month, no credit card required.
+Already have a key? Use it as is. No OAuth or separate MCP registration is required. If you need a key, [get one at PageBolt](https://pagebolt.dev). Keep the real key out of Git and chat.
 
-### 2. Install & configure
+### 2. Choose one connection
 
-#### Claude Desktop
+#### Hosted (Streamable HTTP)
 
-Add to `~/.claude/claude_desktop_config.json`:
+Connect to `https://mcp.pagebolt.dev/mcp` with the HTTP header `Authorization: Bearer <your PageBolt API key>`. No Node.js or `npx` needed. Use a client that supports custom headers.
+
+**Cursor:** Set `PAGEBOLT_API_KEY` in the environment that launches Cursor, then restart Cursor so it inherits the variable. Add this to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (this project). If you already have `mcpServers`, merge just the `pagebolt` entry. Leave the variable reference as written:
+
+```json
+{
+  "mcpServers": {
+    "pagebolt": {
+      "url": "https://mcp.pagebolt.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:PAGEBOLT_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+- **Cursor at work:** If your organization uses an MCP allowlist, ask your admin to allow the exact URL `https://mcp.pagebolt.dev/mcp`. See [Cursor’s MCP configuration](https://cursor.com/docs/mcp).
+- **Cursor Cloud Agents:** Configure the HTTP server and Bearer header at [cursor.com/agents](https://cursor.com/agents) instead of relying on your local file or environment. See [Cloud Agent capabilities](https://cursor.com/docs/cloud-agent/capabilities).
+
+Hosted tools return results inline, as links or as job IDs. They have no access to your filesystem (`saveTo`) or persistent browser sessions (`session_id`). For pages PageBolt can reach behind a login, tools such as `run_sequence` and `record_video` still accept `cookies` or `authState` for the target site. Your PageBolt key authenticates the MCP connection, not the target site.
+
+#### Local (stdio)
+
+Use stdio if your client launches a command, or if you need local file output or persistent browser sessions (Starter+). The MCP server runs locally; PageBolt still runs the browser remotely.
+
+`npx -y pagebolt-mcp` uses the stable npm release (`latest`: 1.17.1 as of December 18, 2026). For [1.18.0 features](CHANGELOG.md), pin `npx -y pagebolt-mcp@1.18.0` (`next` at release) by replacing `pagebolt-mcp` in `args` below with `pagebolt-mcp@1.18.0`.
+
+In Claude Desktop’s `claude_desktop_config.json`, Windsurf, Cline or another stdio client, use this configuration in private settings. Replace the placeholder there, not in a shared project file. For Cursor, use `${env:PAGEBOLT_API_KEY}` as the value instead.
 
 ```json
 {
@@ -50,60 +76,20 @@ Add to `~/.claude/claude_desktop_config.json`:
       "command": "npx",
       "args": ["-y", "pagebolt-mcp"],
       "env": {
-        "PAGEBOLT_API_KEY": "pf_live_your_key_here"
+        "PAGEBOLT_API_KEY": "YOUR_PAGEBOLT_API_KEY"
       }
     }
   }
 }
 ```
 
-#### Cursor
+### 3. Try it without using quota
 
-Add to `.cursor/mcp.json` in your project (or global config):
+Ask your assistant: “Call PageBolt’s `check_usage` with `{}` and show my remaining requests.” You should see your plan, usage and remaining quota.
 
-```json
-{
-  "mcpServers": {
-    "pagebolt": {
-      "command": "npx",
-      "args": ["-y", "pagebolt-mcp"],
-      "env": {
-        "PAGEBOLT_API_KEY": "pf_live_your_key_here"
-      }
-    }
-  }
-}
-```
+If Cursor gets HTTP 401 from the hosted server, check that Cursor inherited `PAGEBOLT_API_KEY` and that the header starts with `Bearer` followed by a space. Setting the variable in a terminal after Cursor starts won’t update the running app.
 
-#### Windsurf
-
-Add to your Windsurf MCP settings:
-
-```json
-{
-  "mcpServers": {
-    "pagebolt": {
-      "command": "npx",
-      "args": ["-y", "pagebolt-mcp"],
-      "env": {
-        "PAGEBOLT_API_KEY": "pf_live_your_key_here"
-      }
-    }
-  }
-}
-```
-
-#### Cline / Other MCP Clients
-
-Same config pattern — set `command` to `npx`, `args` to `["-y", "pagebolt-mcp"]`, and provide your API key in `env`.
-
-### 3. Try it
-
-Ask your AI assistant:
-
-> "Take a screenshot of https://github.com in dark mode at 1920x1080"
-
-The screenshot will appear inline in your chat.
+Captures count toward your plan. For example, “Take a screenshot of https://example.com” uses one request. See the [full PageBolt docs](https://pagebolt.dev/docs).
 
 ---
 
@@ -140,10 +126,10 @@ Capture a pixel-perfect screenshot of any URL, HTML, or Markdown.
 
 Generate a PDF from any URL or HTML content.
 
-**Parameters:** `url`/`html`, `format` (A4/Letter/Legal), `landscape`, `margin`, `scale`, `pageRanges`, `delay`, `saveTo`
+**Parameters:** `url`/`html`, `format` (A4/Letter/Legal), `landscape`, `margin`, `scale`, `pageRanges`, `delay`, `saveTo` (stdio only). Hosted MCP returns a signed link when available or embeds the PDF if it fits.
 
 **Example prompts:**
-- "Generate a PDF of https://example.com and save it to ./report.pdf"
+- (stdio) "Generate a PDF of https://example.com and save it to ./report.pdf"
 - "Create a PDF from this invoice HTML in Letter format, landscape"
 
 ### `create_og_image`
@@ -187,7 +173,7 @@ Inspect a web page and get a structured map of all interactive elements, heading
 
 Get a compact, token-budgeted **observation** of any page, purpose-built for AI agents: id-indexed interactive elements (role, name, CSS selector, state), a heuristic page-type classification, and grouped suggested actions — optionally bundled with readable content, the ARIA tree, a screenshot, and console output.
 
-**Key parameters:** `url`/`html`, `format`, `maxElements`, `includeRects`, `includeContent`, `includeAriaTree`, `includeScreenshot`, `includeConsole`, `blockBanners`, `session_id`, plus the usual viewport/auth/blocking options.
+**Key parameters:** `url`/`html`, `format`, `maxElements`, `includeRects`, `includeContent`, `includeAriaTree`, `includeScreenshot`, `includeConsole`, `blockBanners`, `session_id` (stdio only), plus the usual viewport/auth/blocking options.
 
 **`format`** (optional): `"json"` (default) returns the id-indexed `elements` array. **`"flatdomtree"`** returns `dom_text` — the indexed plain-text DOM used by browser-use / Alibaba's page-agent (e.g. `[1]<button>Sign in</button>`) — plus a `selectors` map (`{"1":"#signin"}`) **instead of** the elements array. Feed `dom_text` to a page-agent, then pass its action trace + this `selectors` map to `import_agent_trace` to build a re-runnable sequence.
 
@@ -228,7 +214,7 @@ Goal-driven automation. Give it a URL and a plain-English **goal**; PageBolt run
 - `maxSteps` — cap on planning iterations (default 8; clamped to your plan ceiling)
 - `allowedDomains` — hosts the agent may navigate to (defaults to the start host only)
 - `credentials` — `{ username, password }`, substituted at execution time only, **never logged or sent to the planner LLM**; shown in the trace as `<redacted>`
-- `session_id` — run inside an existing session to reuse cookies/login
+- `session_id` (stdio only) — run inside an existing session to reuse cookies/login
 
 **When to use which:** use `act_on_page` when you only know the *outcome*; use `run_sequence` when you already know the exact deterministic steps/selectors (cheaper).
 
@@ -257,13 +243,19 @@ Record a professional demo video of a multi-step browser automation sequence wit
 - `audioGuide` — AI voice narration: `{ enabled: true, script: "Intro. {{1}} Step one. {{2}} Step two. Outro." }`
 - `darkMode` — emulate dark color scheme in the browser (recommended for light-background sites)
 - `blockBanners` — hide cookie consent popups (use on almost every recording)
-- `async` — render via an async job and poll to completion. Long recordings are enqueued (`202 { job_id }`) and this tool waits for the result, so they don't hit MCP client / API request timeouts. The async result is a **private hosted video URL** (its bytes can't be pulled back via the API key). Set `false` to force a single blocking synchronous request that returns the video **inline** (base64 embedded + saved to `saveTo`). **Default: `true`, except when you pass `saveTo`** (then the synchronous path is used so the file is actually produced on disk). Falls back to sync automatically if async is unavailable. **Quota is charged only on success; max 5 pending jobs per account.**
-- `pollTimeoutMs` — max time to wait for an async job (default: 240000 ≈ 4 min). If the render is still running when this elapses, the `job_id` is returned so you can check it later with `get_job`.
-- `saveTo` — output file path
+
+**Hosted:** `record_video` runs asynchronously. Use `wait_s` (0–30 seconds, default 30) to control how long to wait for the result. If it’s still running, wait `poll_after_s` seconds and call `get_job` with the returned `job_id`. Polling is free. Resubmitting can charge you again because automatic deduplication isn’t guaranteed.
+
+**Stdio only:**
+- `async` — defaults to `true` unless you pass `saveTo`. Set `false` for a synchronous render that returns the video inline and writes it locally.
+- `pollTimeoutMs` — how long to wait for an async job (default: 240000 ms). If it’s still running, use `get_job` with the returned `job_id`.
+- `saveTo` — local output path for synchronous recordings.
+
+Successful renders count toward your plan. To watch a private video, sign in as the PageBolt account owner.
 
 **Example prompts:**
 - "Record a video of logging into https://example.com with a spotlight cursor"
-- "Make a narrated demo video of the signup flow at slow pace, save as demo.mp4"
+- (stdio) "Make a narrated demo video of the signup flow at slow pace, save as demo.mp4"
 - "Record a demo of https://example.com with a macOS frame and midnight background"
 
 ---
@@ -284,8 +276,10 @@ Never guess CSS selectors. Call `inspect_page` on the target URL before building
 After a click or navigate, content loads asynchronously. `live: false` (the default) freezes a single frame immediately — before anything renders. Set `live: true` on any wait step that follows an interaction so the video captures the actual page loading.
 
 ```json
-{ "action": "click", "selector": "#submit-btn", "note": "Submitting the form" },
-{ "action": "wait", "ms": 2000, "live": true }
+[
+  { "action": "click", "selector": "#submit-btn", "note": "Submitting the form" },
+  { "action": "wait", "ms": 2000, "live": true }
+]
 ```
 
 **3. Use `darkMode: true` for light-background sites**
@@ -307,9 +301,11 @@ If the target site has a white or very light background, it will clash with grad
 Audio is the master clock — the video trims or extends to match the TTS duration. Always end your `audioGuide.script` with a sentence after the last `{{N}}` marker. This prevents abrupt endings and gives the viewer a call to action.
 
 ```json
-"audioGuide": {
-  "enabled": true,
-  "script": "Welcome to PageBolt. {{1}} First, navigate to the dashboard. {{2}} Click on the export button. {{3}} Your report downloads instantly. Try it free at pagebolt.dev."
+{
+  "audioGuide": {
+    "enabled": true,
+    "script": "Welcome to PageBolt. {{1}} First, navigate to the dashboard. {{2}} Click on the export button. {{3}} Your report downloads instantly. Try it free at pagebolt.dev."
+  }
 }
 ```
 
@@ -320,8 +316,10 @@ The text after `{{3}}` plays over the final frames as a clean outro. Without it,
 Notes render as styled tooltip overlays during playback. Add a `"note"` field on every action step except `wait`/`wait_for`. Keep them short (under 80 chars). They turn a raw browser recording into a guided tour.
 
 ```json
-{ "action": "navigate", "url": "https://example.com", "note": "Opening the dashboard" },
-{ "action": "click", "selector": "#export-btn", "note": "Click to export as PDF" }
+[
+  { "action": "navigate", "url": "https://example.com", "note": "Opening the dashboard" },
+  { "action": "click", "selector": "#export-btn", "note": "Click to export as PDF" }
+]
 ```
 
 **7. Complete polished video example**
@@ -368,16 +366,16 @@ Check your current API usage and plan limits.
 
 ### `list_jobs`
 
-List your recent async jobs (e.g. videos enqueued with `record_video`). Returns each job's id, type, status, and timestamps. **Free** (no request quota).
+List recent async jobs with their IDs, types, statuses and timestamps. Listing jobs is metered. If you already have the ID, use `get_job` instead.
 
 **Example prompt:**
 - "List my recent async video jobs and their status"
 
 ### `get_job`
 
-Fetch the status and output of a single async job by id. While pending/processing it returns the current status; when completed it returns the output — for videos, the hosted watch/embed/file URLs. **Free** (no request quota).
+Poll a single job **for free**. When the job completes, `get_job` returns the available output links. Private watch links require the account owner to sign in. Hosted MCP includes a signed download link only when available.
 
-**Key parameter:** `job_id`
+**Parameters:** `job_id` (required), `wait_s` (hosted only, 0–30 seconds, default 0).
 
 **Example prompt:**
 - "Check the status of video job abc123"
@@ -424,6 +422,8 @@ The full PageBolt API reference as a text resource. AI agents that support MCP r
 
 ## Protocol features
 
+This section describes **stdio in `pagebolt-mcp@1.18.0`**. For the hosted service, see [Quick Start](#quick-start).
+
 Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `registerResource`), keeping the SDK 1.26 protocol behaviour that 1.17.1 was written against where newer SDKs changed it (**Validation errors** below). "1.17.1" here means the published npm package (commit eeeccbb) and its successor on `main` (31fb519, which added `list_elevenlabs_voices` and ElevenLabs narration); both were tested. Except for the changes below, tool names, parameters, defaults, the requests sent to PageBolt (including 1.17.1's retries and fallbacks), timing (one 120 s deadline per request, up to the response headers) and message sizes (stdio messages of any size are read) are those of 1.17.1, and a successful call's `content` is byte-identical. What changed for existing callers: an error result can carry one extra trailing text item (**Actionable errors** below), a cancelled call now stops (**Cancellation**), async `record_video` never starts a synchronous render after a direct 2xx or any final 202 (**No resubmission after acceptance**), the tool descriptions and server instructions were rewritten (`tools/list` is about 1.7 KB larger), the server reports its real version, and the `user-agent` sent to PageBolt carries that version. If your 1.17.1 install resolved SDK 1.32 or later, calls without `arguments` and prompt validation errors also behave as with SDK 1.26 again (**Validation errors**). Everything else below is additive.
 
 - **Titles** on every tool, prompt and the resource, for client UIs.
@@ -456,6 +456,8 @@ Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `regis
 
 ## Configuration
 
+These environment variables configure the **local stdio server**. For ElevenLabs narration, voice listing or structured output, use `pagebolt-mcp@1.18.0`. Hosted MCP uses connection headers instead: `Authorization` for PageBolt and optionally `X-ElevenLabs-Key` for ElevenLabs.
+
 | Environment Variable | Required | Default | Description |
 |---------------------|----------|---------|-------------|
 | `PAGEBOLT_API_KEY` | **Yes** | — | Your PageBolt API key ([get one free](https://pagebolt.dev)) |
@@ -464,6 +466,8 @@ Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `regis
 | `PAGEBOLT_MCP_STRUCTURED` | No | off | `1` turns on output schemas and `structuredContent` (see Protocol features: keep it off if answers can approach 10 MiB) |
 
 ### Embedding the server (`pagebolt-mcp/server`)
+
+Install `pagebolt-mcp@1.18.0` to use the factory in your own process. This is not required to connect to the hosted service.
 
 ```js
 import { createPageboltServer } from 'pagebolt-mcp/server';
@@ -478,7 +482,7 @@ Importing `pagebolt-mcp/server` reads no environment variable and starts nothing
 
 - **One message, at most `policy.maxMessageBytes` bytes** (default 900,000; 98,304 (room for tool discovery including a 256-byte id) to 1,047,552, i.e. 1 MiB minus SSE framing, because the Python MCP SDK client refuses an SSE event over 1,048,576 bytes). The limit is enforced on the transport: every message the server writes (results, errors, progress) is measured as UTF-8 bytes of the JSON the transport sends. A result that is still over it after shaping first loses its `How to fix: ...` guidance item, then becomes a fixed error result (`isError: true`) saying it was withheld; any other oversized response becomes JSON-RPC error `-32603`; an oversized notification is not sent. The request id is never changed.
 - **Request ids: at most 256 bytes** (`JSON.stringify(id)` as UTF-8). Integers and UUIDs always fit. This is an implementation limit of the hosted endpoint (JSON-RPC 2.0 sets none; MCP requires a string or an integer id). A host calls `hostedAdmission(parsedBody)` (`import { hostedAdmission } from 'pagebolt-mcp/server'`) before `transport.handleRequest`: an over-long id gets HTTP 400 with `{ "jsonrpc": "2.0", "error": { "code": -32600, ... }, "id": null }` (the shape the SDK uses for its own admission refusals). If a host skips that step, the server never dispatches such a message (no tool runs, no PageBolt request) and closes the transport.
-- **`record_video` waiting**: job polls start at least `max(poll_after_s, 1)` seconds apart (5 s), measured start to start; a later poll starts only with at least 1 s of the `wait_s` budget left, otherwise the job handle comes back; at most 4 polls per call. So `wait_s` up to 5 is exactly one poll.
+- **`record_video` waiting**: job polls start at least `max(poll_after_s, 1)` seconds apart (5 s), measured start to start; a later poll starts only with at least 1 s of the `wait_s` budget left, otherwise the job handle comes back; at most 4 polls per call. With `wait_s: 0` the server returns the job ID without polling. A positive `wait_s` up to 5 allows at most one poll.
 
 ---
 
@@ -508,7 +512,7 @@ Free plan requires no credit card. Starter and Growth include a 14-day free tria
 ## Links
 
 - **Website:** [pagebolt.dev](https://pagebolt.dev)
-- **API Docs:** [pagebolt.dev/docs.html](https://pagebolt.dev/docs.html)
+- **API Docs:** [pagebolt.dev/docs](https://pagebolt.dev/docs)
 - **npm:** [npmjs.com/package/pagebolt-mcp](https://www.npmjs.com/package/pagebolt-mcp)
 - **Issues:** [github.com/Custodia-Admin/pagebolt-mcp/issues](https://github.com/Custodia-Admin/pagebolt-mcp/issues)
 
