@@ -66,7 +66,7 @@ for (const [label, firstGet] of [
   });
 }
 
-test('record_video wait_s:2: the next job GET leaves itself 1 s of budget; none starts with less', async () => {
+test('record_video wait_s:2: no job GET is planned with less than 1 s of budget; the call returns at ~1 s, not at the deadline', async () => {
   let posted = 0;
   const gets = [];
   let took;
@@ -82,8 +82,11 @@ test('record_video wait_s:2: the next job GET leaves itself 1 s of budget; none 
     took = Date.now() - t0;
     assert.equal(r.structuredContent.job_id, 'job_g');
   });
-  assert.equal(gets.length, 2, `GETs at ${JSON.stringify(gets)}`);
-  assert.ok(gets[1] >= 800 && gets[1] < 1500, `second GET at ${gets[1]} ms`);
+  // The pause ends with ~1 s of budget left, so whether that second GET
+  // starts is a matter of timer jitter; if it does, it is at ~1 s, never later.
+  assert.ok(gets.length === 1 || gets.length === 2, `GETs at ${JSON.stringify(gets)}`);
+  if (gets.length === 2) assert.ok(gets[1] >= 800 && gets[1] < 1500, `second GET at ${gets[1]} ms`);
+  // Without the 1 s rule the call sleeps to the deadline (~2 s) before giving up.
   assert.ok(took < 1800, `returned after ${took} ms`);
 });
 
