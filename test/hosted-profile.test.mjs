@@ -201,29 +201,48 @@ test('7: get_job accepts wait_s up to 30, asks for a signed link, and returns a 
 });
 
 // ─── 8. Retry policy ──────────────────────────────────────────────
-test('8: hosted retries once only on 429 and 5xx (never charged) or a lost connection on GET; never another 4xx, never a lost connection on POST', async () => {
+// Review round 1, MUST 1: in hosted mode a POST is sent exactly once, whatever
+// HTTP status (or failure) comes back; GETs keep one retry on 429 / 5xx / a lost
+// connection. The guidance never claims a retry that did not happen.
+test('8: hosted never sends a second POST after any HTTP status or failure; GETs retry once on 429/5xx/lost connection', async () => {
+  const shot = ['take_screenshot', { url: 'https://example.com' }];
+  const video = ['record_video', { steps: STEPS }];
+  const usage = ['check_usage', {}];
+  const st = (status, body = { error: `status ${status}` }) => () => reply(body, { status });
+  const reset = () => { throw new TypeError('fetch failed'); };
   const cases = [
-    { name: 'POST 503', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'busy' }, { status: 503 }), expected: 2 },
-    { name: 'POST 400', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'bad' }, { status: 400 }), expected: 1 },
-    { name: 'POST 500', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'boom' }, { status: 500 }), expected: 2 },
-    { name: 'POST 402', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => reply({ error: 'quota' }, { status: 402 }), expected: 1 },
-    { name: 'POST video 500', tool: 'record_video', args: { steps: STEPS }, fail: () => reply({ error: 'boom' }, { status: 500 }), expected: 2 },
-    { name: 'POST video reset', tool: 'record_video', args: { steps: STEPS }, fail: () => { throw new TypeError('fetch failed'); }, expected: 1 },
-    { name: 'POST reset', tool: 'take_screenshot', args: { url: 'https://example.com' }, fail: () => { throw new TypeError('fetch failed'); }, expected: 1 },
-    { name: 'GET reset', tool: 'check_usage', args: {}, fail: () => { throw new TypeError('fetch failed'); }, expected: 2 },
-    { name: 'GET 401', tool: 'check_usage', args: {}, fail: () => reply({ error: 'Invalid API key' }, { status: 401 }), expected: 1 },
+    ['POST 429', shot, st(429), 1], ['POST 500', shot, st(500), 1], ['POST 502', shot, st(502), 1],
+    ['POST 503', shot, st(503), 1], ['POST 504', shot, st(504), 1], ['POST 400', shot, st(400), 1],
+    ['POST 402', shot, st(402), 1], ['POST reset', shot, reset, 1],
+    ['video POST 429', video, st(429), 1], ['video POST 500', video, st(500), 1], ['video POST 503', video, st(503), 1],
+    ['video POST 504', video, st(504), 1], ['video POST reset', video, reset, 1],
+    ['pdf POST 503', ['generate_pdf', { url: 'https://example.com' }], st(503), 1],
+    ['sequence POST 502', ['run_sequence', { steps: [...STEPS, { action: 'screenshot' }] }], st(502), 1],
+    ['GET 429', usage, st(429), 2], ['GET 500', usage, st(500), 2], ['GET 503', usage, st(503), 2],
+    ['GET reset', usage, reset, 2], ['GET 401', usage, st(401), 1], ['GET 404', usage, st(404), 1],
   ];
-  for (const c of cases) {
-    await withServer({ handler: c.fail }, async (client, calls) => {
-      const r = await client.callTool({ name: c.tool, arguments: c.args });
-      assert.equal(r.isError, true, c.name);
-      assert.equal(calls.length, c.expected, `${c.name}: attempts`);
+  for (const [label, [tool, args], fail, expected] of cases) {
+    await withServer({ handler: fail }, async (client, calls) => {
+      const r = await client.callTool({ name: tool, arguments: args });
+      assert.equal(r.isError, true, label);
+      assert.equal(calls.length, expected, `${label}: attempts`);
+      const text = textOf(r);
+      if (expected === 1) assert.doesNotMatch(text, /already retried/, `${label}: guidance claims a retry`);
+      if (label.startsWith('POST 429') || label.startsWith('POST 5') || label.startsWith('video POST 5')) {
+        assert.match(text, /not sent again automatically/, `${label}: guidance must say the request was not repeated`);
+      }
+      if (label === 'GET 503' || label === 'GET 429') assert.match(text, /already retried once/, label);
     });
   }
-  // The same failures on the stdio profile keep its old policy (unchanged for existing callers).
-  await withServer({ mode: 'stdio', handler: () => { throw new TypeError('fetch failed'); } }, async (client, calls) => {
+  // stdio keeps its old policy (unchanged for existing callers).
+  await withServer({ mode: 'stdio', handler: reset }, async (client, calls) => {
     await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
     assert.equal(calls.length, 2, 'stdio still retries a lost connection once');
+  });
+  await withServer({ mode: 'stdio', handler: st(503) }, async (client, calls) => {
+    const r = await client.callTool({ name: 'take_screenshot', arguments: { url: 'https://example.com' } });
+    assert.equal(calls.length, 2, 'stdio still retries a 503 once');
+    assert.match(textOf(r), /already retried once/);
   });
 });
 

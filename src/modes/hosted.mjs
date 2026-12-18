@@ -67,16 +67,19 @@ export function hostedTimeoutMs(endpoint, method = 'GET') {
 }
 
 /**
- * Retry policy after a failed attempt (callApi already retried 429/502/503/504
- * once, for every method). Here, one retry for:
- *  - any other 5xx (the API never charges a status >= 400, and the 5xx
- *    guidance tells the model the call "was already retried once");
- *  - a lost connection on a GET.
- * Final: every other 4xx (a retry cannot change the answer), a redirect, a
- * lost connection on a POST (it may have been accepted and charged), and a
- * timeout (callApi throws it before asking this policy).
+ * Retry policy (hosted). A POST is sent exactly once, whatever comes back
+ * (any HTTP status, a lost connection, a timeout): a second POST could start
+ * and charge the same work twice. A GET gets one retry after 429 or 5xx (an
+ * answer on the status path, see hostedRetryStatus, or a 500/501/505+ here)
+ * or a lost connection. Final for every method: other 4xx, redirects,
+ * oversize bodies, timeouts (callApi throws those before asking).
  */
+export function hostedRetryStatus(status, method) {
+  return method === 'GET' && (status === 429 || (status >= 500 && status <= 599));
+}
+
 export function hostedRetryAfterError(err, method) {
+  if (method !== 'GET') return false;
   if (!err || err.noRetry || err.finalClientError) return false;
   if (typeof err.status === 'number') return err.status >= 500 && err.status <= 599;
   if (typeof err.message === 'string' && err.message.startsWith('PageBolt API error')) return false;
@@ -104,6 +107,7 @@ export function hostedHttpPolicy({ clientIp, frameApiText } = {}) {
     bodyDeadline: true,
     acceptedBodyMs: API_DEFAULT_TIMEOUT_MS + UPSTREAM_MARGIN_MS,
     maxResponseBytes: HOSTED_MAX_RESPONSE_BYTES,
+    retryStatus: hostedRetryStatus,
     retryAfterError: hostedRetryAfterError,
     extraHeaders: clientIp ? Object.freeze({ 'X-Forwarded-For': clientIp }) : null,
     frameApiText: typeof frameApiText === 'function' ? frameApiText : null,

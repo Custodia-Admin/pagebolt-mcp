@@ -66,6 +66,15 @@ function requestTimeoutMs() {
 // for ElevenLabs refusals (those are about the user's ElevenLabs key, not PageBolt's).
 const GUIDANCE_PREFIX = 'How to fix: ';
 
+/**
+ * stdio retries every 429/5xx once (unchanged wording). hosted retries only
+ * GETs, so it reports what actually happened (err.attempts from callApi).
+ */
+function retriedNote(err, hosted) {
+  if (!hosted || err.attempts > 1) return 'this call was already retried once';
+  return 'this request was not sent again automatically, because it may start billable work';
+}
+
 function apiErrorGuidance(err, baseUrl, hosted = false) {
   if (!err || typeof err.status !== 'number') return null;
   const api = err.api || {};
@@ -91,10 +100,10 @@ function apiErrorGuidance(err, baseUrl, hosted = false) {
     const secs = header > 0 ? header : (Number(api.retryAfterMs) > 0 ? Math.ceil(Number(api.retryAfterMs) / 1000) : null);
     const wait = secs ? `Wait ${secs}s` : 'Wait about a minute';
     const limit = Number(api.limit) > 0 ? ` (plan limit: ${api.limit} requests/minute)` : '';
-    return `${GUIDANCE_PREFIX}rate limited (HTTP 429)${limit}; this call was already retried once. ${wait} before calling again, or upgrade for a higher limit at ${billing}.`;
+    return `${GUIDANCE_PREFIX}rate limited (HTTP 429)${limit}; ${retriedNote(err, hosted)}. ${wait} before calling again, or upgrade for a higher limit at ${billing}.`;
   }
   if (s >= 500 && s <= 599) {
-    return `${GUIDANCE_PREFIX}PageBolt had a server-side error (HTTP ${s}); this call was already retried once. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
+    return `${GUIDANCE_PREFIX}PageBolt had a server-side error (HTTP ${s}); ${retriedNote(err, hosted)}. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
   }
   return null;
 }

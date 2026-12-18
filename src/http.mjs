@@ -212,7 +212,8 @@ export function guardBody(res, { signal, release, abortError, ctx, endpoint, met
  *   bodyDeadline: boolean        keep that deadline armed while the body is read
  *   acceptedBodyMs: number|null  deadline for the body of an accepted (2xx) POST (null: none)
  *   maxResponseBytes: number     response body byte cap (0/absent: none)
- *   retryAfterError(err, method) whether a failed attempt is retried (once)
+ *   retryStatus(status, method)  whether a 429/502/503/504 answer is retried (once)
+ *   retryAfterError(err, method) whether any other failed attempt is retried (once)
  *   extraHeaders: object|null    added to every request (X-Forwarded-For)
  *   frameApiText(msg)            frames the text of a JSON API error (untrusted, random tag)
  *   and redirects are never followed (redirect: 'manual', a 3xx is an error).
@@ -308,7 +309,9 @@ export function createHttpClient(cfg) {
           return guardBody(res, { signal: controller.signal, release: dispose, abortError: acceptedAbortError, ctx, endpoint, method, acceptedStatus: res.status });
         }
 
-        if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES) {
+        // hosted: policy.retryStatus decides (never for a POST: it may start billable work).
+        const statusRetry = policy ? policy.retryStatus(res.status, method) : true;
+        if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES && statusRetry) {
           dispose(); // this body is discarded: close it now, not after the retry delay
           const retryAfter = parseInt(res.headers.get('retry-after'), 10);
           const delayMs = retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1);
@@ -341,6 +344,7 @@ export function createHttpClient(cfg) {
         httpErr.status = res.status;
         httpErr.api = errJson && typeof errJson === 'object' ? errJson : {};
         httpErr.retryAfterHeader = res.headers.get('retry-after');
+        httpErr.attempts = attempt + 1; // how many times this request was sent (guidance wording)
         throw httpErr;
       } catch (err) {
         release();
