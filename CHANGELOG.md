@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Compared with 1.17.1 over real stdio (differential harness, `npm run test:differential`; real MCP SDK client test, `test/sdk-client-e2e.test.mjs`), an existing call differs in exactly one way:
 
-1. **Error guidance**: an error result whose final PageBolt HTTP status is 401, 402, 403, 429 or 500-599 (no server hint, not an ElevenLabs refusal) gets one extra trailing `How to fix: ...` text item. The original error text is unchanged and stays first.
+1. **Error guidance**: an error result whose final PageBolt HTTP status is 401, 402, 403, 429 or 500-599 (no server hint, not an ElevenLabs refusal) gets one extra trailing `How to fix: ...` text item. The original error text is unchanged and stays first. The item is left out when the answer with it would come within 64 KiB of the MCP SDK client's 10,485,760-byte stdio read limit (the client drops a longer message and closes the connection).
 
 The requests sent to PageBolt (including 1.17.1's retries and its fallbacks after a refusal or no response), their timing (one 120 s request-to-headers deadline), message sizes (stdio messages of any size are read), cancellation (not acted on, as in 1.17.1), stdin EOF (in-flight calls finish and are answered, then the process exits) and every other result's `content` are those of 1.17.1. Metadata changed: titles, annotations, rewritten tool descriptions and server instructions, the real version in `initialize` and in the `user-agent`. Progress notifications are sent only to clients that ask for them. Structured output is off unless `PAGEBOLT_MCP_STRUCTURED=1`.
 
@@ -21,7 +21,7 @@ The requests sent to PageBolt (including 1.17.1's retries and its fallbacks afte
 - **Tool annotations** on all 19 tools (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); rationale table in the README.
 - **Structured output (opt-in)**: `PAGEBOLT_MCP_STRUCTURED=1` adds an `outputSchema` and `structuredContent` to every tool, alongside the unchanged text/image content. Off by default: it travels in the same message as the content, so an answer near the MCP SDK client's 10 MiB stdio read limit (which 1.17.1 delivered) could go over it and be lost.
 - **Progress notifications** for clients that send a `progressToken`: per-poll progress for `record_video` jobs, and a keep-alive every 5 s for any tool waiting on PageBolt. They stop when the call is cancelled.
-- **Fix-it guidance on API errors**: HTTP 401/402/403/429/5xx error results get one extra `How to fix: ...` text item (key setup, upgrade/top-up link, Retry-After). The original error text is unchanged and stays first.
+- **Fix-it guidance on API errors**: HTTP 401/402/403/429/5xx error results get one extra `How to fix: ...` text item (key setup, upgrade/top-up link, Retry-After). The original error text is unchanged and stays first; the item is never added when it would bring the answer within 64 KiB of the SDK client's 10 MiB read limit.
 
 ### Changed
 

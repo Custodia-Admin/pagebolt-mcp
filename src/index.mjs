@@ -257,6 +257,32 @@ function apiErrorGuidance(err) {
   return null;
 }
 
+// The official MCP SDK stdio client (1.30+) reads at most 10,485,760 bytes per
+// message (STDIO_DEFAULT_MAX_BUFFER_SIZE, newline included) and closes the
+// connection above it, losing the answer. Guidance is left out whenever the
+// serialized JSON-RPC response with it would come within GUIDANCE_WIRE_MARGIN
+// of that limit, so an error answer 1.17.1 delivered is never pushed over.
+const CLIENT_MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
+const GUIDANCE_WIRE_MARGIN = 64 * 1024;
+
+/** Bytes of the JSON-RPC line the SDK writes for this result (JSON + newline). */
+function responseWireBytes(result, requestId) {
+  return Buffer.byteLength(JSON.stringify({ result, jsonrpc: '2.0', id: requestId ?? 0 })) + 1;
+}
+
+/** `result` plus the guidance item, or `result` itself when guidance does not apply or would not fit. */
+function withGuidance(result, err, requestId) {
+  try {
+    const guidance = apiErrorGuidance(err);
+    if (!guidance) return result;
+    const next = { ...result, content: [...result.content, { type: 'text', text: guidance }] };
+    if (responseWireBytes(next, requestId) > CLIENT_MAX_MESSAGE_BYTES - GUIDANCE_WIRE_MARGIN) return result;
+    return next;
+  } catch {
+    return result;
+  }
+}
+
 // ─── MIME type helper ────────────────────────────────────────────
 function imageMimeType(format) {
   const map = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', webp: 'image/webp' };
@@ -792,11 +818,7 @@ async function runTool(name, handler, args, extra) {
     try {
       let result = await handler(args, extra);
       if (!result || !Array.isArray(result.content)) return result;
-      if (result.isError) {
-        const guidance = apiErrorGuidance(ctx.lastApiError);
-        if (guidance) result = { ...result, content: [...result.content, { type: 'text', text: guidance }] };
-        return result;
-      }
+      if (result.isError) return withGuidance(result, ctx.lastApiError, extra && extra.requestId);
       if (structured) {
         const last = (prefix) => {
           for (let i = ctx.responses.length - 1; i >= 0; i--) {
