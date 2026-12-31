@@ -333,7 +333,7 @@ export const SCENARIOS = [
   },
   {
     name: 'act_on_page full',
-    calls: [{ tool: 'act_on_page', args: { url: 'https://app.example.com', goal: 'Log in and open billing', credentials: { username: 'u', password: 'p' } } }],
+    calls: [{ tool: 'act_on_page', args: { url: 'https://app.example.com', goal: 'Log in and open billing', maxSteps: 3 } }],
     handler: () => jsonResponse({
       status: 'success', goal: 'Log in and open billing', steps_taken: 3, final_url: 'https://app.example.com/billing', summary: 'Opened billing.',
       trace: [

@@ -15,7 +15,7 @@
 //   its tuple. BASE mutants (base's record changed, HEAD's kept): an accepted
 //   enqueue row whose base record lacks the second, synchronous POST must not
 //   be DOCUMENTED.
-import { RULE_INDEX, scenarioKey, guidanceText, acceptedText } from './rules.mjs';
+import { RULE_INDEX, scenarioKey, guidanceText, acceptedText, ACT_NOTE } from './rules.mjs';
 import { reqKey } from './classify.mjs';
 
 const clone = (x) => structuredClone(x);
@@ -144,6 +144,18 @@ const DELTAS = {
     requests: clone(b.requests.slice(0, 1)),
     outcome: { kind: 'result', isError: true, content: [textItem(acceptedText('its answer had no job id'))] },
     files: [],
+  }),
+  ACT_ONCE: ({ b, h }) => ({
+    ...clone(h),
+    requests: clone(b.requests.slice(0, 1)),
+    outcome: { kind: 'result', isError: true, content: [textItem('Act error: fetch failed'), textItem(ACT_NOTE)] },
+    files: [],
+  }),
+  ACT_USAGE: ({ b, h }) => ({
+    ...clone(h),
+    requests: clone(b.requests),
+    outcome: { kind: 'result', isError: false, content: [textItem('Status: success\n\nUsage: 2 planner calls, 77/22 tokens, cost 3 requests, 9 remaining.')] },
+    files: clone(b.files),
   }),
 };
 

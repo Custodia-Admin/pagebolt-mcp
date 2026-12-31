@@ -17,7 +17,7 @@ const KILLED = new Set(['DIFF', 'INVARIANT', 'DIFF+INVARIANT']);
 test('fixture: real recorded rows, at least one per rule plus SAME rows (incl. the redirected enqueue)', () => {
   const by = (st, rule) => rows.filter((r) => r.status === st && (!rule || r.rules.includes(rule))).length;
   assert.ok(by('SAME') >= 5, 'SAME rows');
-  for (const rule of ['GUIDANCE', 'CANCEL', 'ACCEPTED_NO_RESUBMIT']) assert.ok(by('DOCUMENTED', rule) >= 1, rule);
+  for (const rule of Object.keys(RULES)) assert.ok(by('DOCUMENTED', rule) >= 1, rule);
   assert.ok(rows.some((r) => r.status === 'SAME' && r.s.behaviour === 'see-other-then-200' && r.s.mode === 'none'), 'POST -> 303 -> GET 200 is SAME as base');
   assert.ok(rows.some((r) => r.rules.includes('CANCEL') && r.h.heldClosedByServer), 'a CANCEL row where HEAD closed the held answer');
   for (const r of rows) assert.ok(r.b.requests.length, `${r.s.name}: a real base record`);
@@ -30,8 +30,8 @@ test('every recorded row is classified as recorded', () => {
   }
 });
 
-test('rule table: GUIDANCE needs base isError, ACCEPTED_NO_RESUBMIT only record_video async enqueue 2xx, CANCEL only cancel modes', () => {
-  assert.deepEqual(Object.keys(RULES), ['GUIDANCE', 'CANCEL', 'ACCEPTED_NO_RESUBMIT']);
+test('rule table: GUIDANCE needs base isError, ACCEPTED_NO_RESUBMIT only record_video async enqueue 2xx, ACT_* only act_on_page, CANCEL only cancel modes', () => {
+  assert.deepEqual(Object.keys(RULES), ['GUIDANCE', 'CANCEL', 'ACCEPTED_NO_RESUBMIT', 'ACT_ONCE', 'ACT_USAGE']);
   for (const row of RULE_ROWS) {
     const [tv, role, behaviour, mode, baseClass] = row.key.split(' | ');
     if (row.rule === 'GUIDANCE') {
@@ -50,6 +50,9 @@ test('rule table: GUIDANCE needs base isError, ACCEPTED_NO_RESUBMIT only record_
       }
       assert.ok(['none', 'eof@request', 'eof@body'].includes(mode), row.key);
       assert.equal(baseClass, 'ok', row.key);
+    } else if (row.rule.startsWith('ACT_')) {
+      assert.equal(tv, 'act_on_page', row.key);
+      assert.ok(['none', 'eof@request', 'eof@body'].includes(mode), row.key);
     } else {
       assert.equal(row.rule, 'CANCEL', row.key);
       assert.ok(mode.startsWith('cancel@'), row.key);
@@ -118,7 +121,7 @@ test('mutation test: 100% of HEAD mutants are classified DIFF or INVARIANT', () 
   }
   const kinds = new Set(all.map((m) => m.name.split(' @ ')[0]));
   for (const name of REVIEWER_MUTANTS) assert.ok(kinds.has(name), `the reviewer's mutant "${name}" was generated`);
-  for (const rule of ['GUIDANCE', 'CANCEL', 'ACCEPTED_NO_RESUBMIT']) assert.ok(kinds.has(`${rule} delta transplanted outside its tuple`), rule);
+  for (const rule of Object.keys(RULES)) assert.ok(kinds.has(`${rule} delta transplanted outside its tuple`), rule);
   for (const op of ['extra request 5 ms after the cancel (grace window)', 'base record without its second (sync) POST']) assert.ok(kinds.has(op), op);
   console.log(`# differential classifier mutation kill: ${all.length - survivors.length}/${all.length} (${kinds.size} operators, ${rows.length} recorded rows)`);
   assert.deepEqual(survivors, [], `${survivors.length}/${all.length} mutants survived`);

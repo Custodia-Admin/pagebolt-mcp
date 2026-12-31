@@ -1,7 +1,8 @@
 // tools/list and prompts/list compatibility with base commit 31fb519
 // (test/fixtures/listing.json). Tool names, input-schema structure (types,
 // required, enums, bounds, defaults, formats) and prompt arguments must be
-// identical; only human text (`description`) may change, and only new
+// identical, except the three act_on_page inputs the API refuses (removed
+// after 1.18.1); only human text (`description`) may change, and only new
 // top-level keys (title, annotations, outputSchema, ...) may be added.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,11 +29,13 @@ export function stripDescriptions(v) {
 
 const now = await listEverything();
 
-test('tools/list: same tool names, input schemas identical apart from descriptions', () => {
+test('tools/list: same tool names, input schemas identical apart from descriptions and the removed act inputs', () => {
   assert.deepEqual(now.tools.map((t) => t.name), base.tools.map((t) => t.name));
   for (const b of base.tools) {
     const t = now.tools.find((x) => x.name === b.name);
-    assert.deepEqual(stripDescriptions(t.inputSchema), stripDescriptions(b.inputSchema), `${b.name}: inputSchema structure changed`);
+    const expected = stripDescriptions(b.inputSchema);
+    if (b.name === 'act_on_page') for (const k of ['allowedDomains', 'credentials', 'session_id']) delete expected.properties[k];
+    assert.deepEqual(stripDescriptions(t.inputSchema), expected, `${b.name}: inputSchema structure changed`);
     for (const k of Object.keys(b)) assert.ok(k in t, `${b.name}: top-level key ${k} removed`);
   }
 });
