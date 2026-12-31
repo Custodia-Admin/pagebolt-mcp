@@ -241,7 +241,7 @@ Record a professional demo video of a multi-step browser automation sequence wit
 **Key parameters:**
 - `steps` (required): a non-empty array of `run_sequence` actions, plus `highlight` with a `selector`. Omit `screenshot`, `pdf` and `diff`. For `scroll`, supply `selector` or numeric `y`.
 - `format`: `mp4` (default) on all plans. `webm` requires Starter, Growth, Scale or Pay As You Go. `gif` requires Growth or Scale and cannot include narration.
-- `framerate`: 24, 30 or 60 fps (default: 30). GIF encoding has a separate frame rate that this tool does not expose.
+- `framerate`: the API accepts 24, 30 or 60 fps (default: 30).
 - `pace`: speed preset: `"fast"`, `"normal"`, `"slow"`, `"dramatic"`, `"cinematic"`, or a number 0.25–6.0
 - `cursor`: style (`highlight`/`circle`/`spotlight`/`dot`/`classic`), color, size, smoothing, persist
 - `clickEffect`: style (`ripple`/`pulse`/`ring`), color
