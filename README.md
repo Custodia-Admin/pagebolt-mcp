@@ -2,11 +2,11 @@
 
 With [pagebolt.dev](https://pagebolt.dev), your AI assistant can record narrated demo videos, take screenshots, generate PDFs and inspect pages.
 
-[![Record a narrated demo video with MCP. Sentinel example, narrated: Clients ask for a time, and you approve it.](https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/mcp-hero.png)](https://pagebolt.dev/media/examples/mcp-sentinel.mp4)
+<a href="https://pagebolt.dev/media/examples/mcp-sentinel.mp4"><img width="680" alt="Record a narrated demo video with MCP. Sentinel example, narrated: Clients ask for a time, and you approve it." src="https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/mcp-hero.png"></a>
 
 ## Quick Start
 
-[Get an API key](https://pagebolt.dev/signup), verify your email and choose one cloud browser connection.
+[Get an API key](https://pagebolt.dev/signup), verify your email and choose a connection. Both use a cloud browser.
 
 **Hosted** (Streamable HTTP, no install)<br>
 `https://mcp.pagebolt.dev/mcp`<br>
@@ -18,7 +18,7 @@ Run `npx -y pagebolt-mcp`
 
 [Client setup](#client-setup) · [Sample output](#sample-output) · [Tools](#tools) · [Pricing](#pricing)
 
-Try `check_usage` with `{}` for a quota-free plan check. Keep your key out of chat and Git.
+Check monthly quota for free: `check_usage` with `{}`. Keep your key out of chat and Git.
 
 ## Client setup
 
@@ -52,7 +52,7 @@ If Cursor gets HTTP 401 from the hosted server, check that Cursor inherited `PAG
 
 Use stdio if your client launches a command, or if you need local file output or persistent browser sessions (Hobby or higher, excluding Pay As You Go). The MCP server runs locally; pagebolt.dev still runs the browser remotely.
 
-`npx -y pagebolt-mcp` follows npm's `latest` tag (1.17.1 on December 31, 2026). To use ElevenLabs, structured output or the server factory locally, install [1.18.0](https://github.com/Custodia-Admin/pagebolt-mcp/blob/main/CHANGELOG.md) or run `npx -y pagebolt-mcp@1.18.0`. For the pinned command, replace `pagebolt-mcp` in `args` below with `pagebolt-mcp@1.18.0`. The hosted service does not use your local npm package.
+`npx -y pagebolt-mcp` follows npm’s `latest` tag (1.17.1 on December 31, 2026). Version 1.18.0 is on `next` as of that date. To use ElevenLabs, structured output or the server factory locally, install [1.18.0](https://github.com/Custodia-Admin/pagebolt-mcp/blob/main/CHANGELOG.md) or run `npx -y pagebolt-mcp@1.18.0`. For the pinned command, replace `pagebolt-mcp` in `args` below with `pagebolt-mcp@1.18.0`. The hosted service does not use your local npm package.
 
 In Claude Desktop’s `claude_desktop_config.json`, Windsurf, Cline or another stdio client, use this configuration in private settings. Replace the placeholder there, not in a shared project file. For Cursor, use `${env:PAGEBOLT_API_KEY}` as the value instead.
 
@@ -102,12 +102,14 @@ On a monthly quota, “Take a screenshot of https://example.com” uses one requ
 
 [Prompts](#prompts) · [Resources](#resources) · [Configuration](#configuration)
 
+Send `{}` when a tool needs no inputs. Unverified keys have restricted access. Verify your email before using video, sequences, jobs, sessions, voice listing or the hosted agent.
+
 ### `take_screenshot`
 
 Capture a screenshot of a reachable URL, HTML, or Markdown.
 
 **Key parameters:**
-- `url` / `html` / `markdown`: content source
+- `url` / `html` / `markdown`: at least one source is required
 - `width`, `height`: viewport size (default: 1280x720)
 - `viewportDevice`: device preset (e.g. `"iphone_14_pro"`, `"macbook_pro_14"`)
 - `fullPage`: capture the entire scrollable page
@@ -133,7 +135,7 @@ Capture a screenshot of a reachable URL, HTML, or Markdown.
 
 Generate a PDF from a reachable URL or HTML content.
 
-**Parameters:** `url`/`html`, `format` (A4/Letter/Legal), `landscape`, `margin`, `scale`, `pageRanges`, `delay`, `saveTo` (stdio only). Hosted MCP returns a signed link when available or embeds the PDF if it fits.
+**Parameters:** `url` or `html` (one required), `format` (A4/Letter/Legal/Tabloid/A3/A5), `landscape`, `margin`, `scale`, `pageRanges`, `delay`, `saveTo` (stdio only). Hosted MCP returns a signed link when available or embeds the PDF if it fits.
 
 **Example prompts:**
 - (stdio) "Generate a PDF of https://example.com and save it to ./report.pdf"
@@ -141,9 +143,9 @@ Generate a PDF from a reachable URL or HTML content.
 
 ### `create_og_image`
 
-Create Open Graph / social preview images.
+Create social preview images. No required fields. Use `title` to supply the headline.
 
-**Parameters:** `template` (default/minimal/gradient), `html` (custom, Growth+), `title`, `subtitle`, `logo`, `bgColor`, `textColor`, `accentColor`, `width`, `height`, `format`
+**Parameters:** `template` (default/minimal/gradient), `html` (custom, Growth or Scale only), `title`, `subtitle`, `logo`, `bgColor`, `textColor`, `accentColor`, `width`, `height`, `format`
 
 **Example prompts:**
 - "Create an OG image with title 'How to Build a SaaS' using the gradient template"
@@ -151,11 +153,18 @@ Create Open Graph / social preview images.
 
 ### `run_sequence`
 
-Execute multi-step browser automation.
+**Required:** `steps`, a non-empty array. Include at least one `screenshot` or `pdf` output, up to five in total. Each output counts as one request on quota plans. The MCP schema also lists `diff`, but the API rejects that step. Use `visual_diff` for a separate comparison.
 
-**Actions:** `navigate`, `click`, `dblclick`, `fill`, `select`, `hover`, `scroll`, `wait`, `wait_for`, `evaluate`, `press_key`, `screenshot`, `pdf`, `diff`
+Every step needs `action`. Supply these fields for the corresponding actions:
 
-**`observeAfterEachStep`** (optional, no extra charge): attaches a compact state snapshot (page type + top interactive elements + suggested actions, no screenshot) to each step result, so an agent can confirm what's on screen: e.g. that a dropdown opened: and pick the right selector for its next call without blind-batching.
+- `navigate`: `url`
+- `click`, `dblclick`, `hover`, `wait_for`: `selector`
+- `fill`, `select`: `selector` and `value`
+- `wait`: `ms` (milliseconds); `press_key`: `key`; `evaluate`: non-empty `script`
+- `scroll`: use `selector` or `y` for a specific target
+- `screenshot`, `pdf`: no other required fields
+
+Set `observeAfterEachStep: true` for a compact snapshot of page type, interactive elements and suggested actions after each step. It adds no screenshot or extra charge.
 
 **Example prompts:**
 - "Open the home page, take a screenshot, click the pricing link and take another screenshot"
@@ -165,7 +174,9 @@ Execute multi-step browser automation.
 
 Find interactive elements and their CSS selectors, headings, forms, links and images.
 
-**Key parameters:** `url`/`html`, `width`, `height`, `viewportDevice`, `darkMode`, `cookies`, `headers`, `authorization`, `blockBanners`, `blockAds`, `waitUntil`, `waitForSelector`, `includeConsole`
+**Required:** `url` or `html`, or a live `session_id` in stdio.
+
+**Options:** `width`, `height`, `viewportDevice`, `darkMode`, `cookies`, `headers`, `authorization`, `blockBanners`, `blockAds`, `waitUntil`, `waitForSelector`, `includeConsole`
 
 **`includeConsole`** (optional, opt-in): also capture the page's browser console output (`console.log`/`info`/`warn`/`error`) and uncaught JavaScript errors emitted during load. Adds a "Console" section to the result: useful for debugging a page's runtime behavior, not just its static DOM. Also available on `observe_page`.
 
@@ -180,7 +191,9 @@ Find interactive elements and their CSS selectors, headings, forms, links and im
 
 Get a compact **observation** for an AI agent: id-indexed interactive elements (role, name, CSS selector, state), a heuristic page-type classification, and grouped suggested actions: optionally bundled with readable content, the ARIA tree, a screenshot, and console output.
 
-**Key parameters:** `url`/`html`, `format`, `maxElements`, `includeRects`, `includeContent`, `includeAriaTree`, `includeScreenshot`, `includeConsole`, `blockBanners`, `session_id` (stdio only), plus the usual viewport/auth/blocking options.
+**Required:** `url` or `html`, or a live `session_id` in stdio.
+
+**Options:** `format`, `maxElements`, `includeRects`, `includeContent`, `includeAriaTree`, `includeScreenshot`, `includeConsole`, `blockBanners`, plus the usual viewport/auth/blocking options.
 
 **`format`** (optional): `"json"` (default) returns the id-indexed `elements` array. **`"flatdomtree"`** returns `dom_text`: the indexed plain-text DOM used by browser-use / Alibaba's page-agent (e.g. `[1]<button>Sign in</button>`): plus a `selectors` map (`{"1":"#signin"}`) **instead of** the elements array. Feed `dom_text` to a page-agent, then pass its action trace + this `selectors` map to `import_agent_trace` to build a re-runnable sequence.
 
@@ -192,17 +205,19 @@ Page-derived text (including `dom_text`) is always wrapped in `UNTRUSTED PAGE CO
 
 ### `export_sequence`
 
-Build a sequence and get it back as JSON you can **edit and re-run**: paste it into the dashboard Sequence builder (*Import JSON*), change any step, highlight or narration, and run it again. Nothing is executed and no quota is used. Pass `save: true` to also store it in your Saved Automations (dashboard and Chrome extension Library).
+Build editable JSON without running the steps. Paste it into the dashboard Sequence builder with *Import JSON*. Returning JSON alone uses no quota. `save: true` also writes to Saved Automations for the dashboard and Chrome extension Library. Saving counts as a request on quota plans and is subject to storage limits.
 
-Parameters: `steps` (required), `pace`, `audioGuide` (`pacing`: `overlap` | `sequential`), `format`, `viewport`, `name`, `save`.
+**Required:** `name` (non-blank, up to 100 characters) and `steps` (non-empty). Use the action fields above. For `scroll`, include a selector or coordinate. Use placeholders such as `{{password}}` instead of real passwords.
+
+**Options:** `type` (`video` by default, or `sequence`), `description`, `viewport` (both `width` and `height`), `save`. Video exports also accept `pace` (number from 0.5 to 3), `audioGuide` (`pacing`: `overlap` or `sequential`) and `format`.
 
 ### `import_agent_trace`
 
 Convert a page-agent / browser-use **action trace** into a re-runnable pagebolt.dev **sequence**. This is the other half of `observe_page` with `format:"flatdomtree"`: observe → run an agent → import the trace to persist a deterministic, replayable sequence. **Does not consume request quota.**
 
 **Key parameters:**
-- `trace`: array of action entries (required). Supports both `{action, index|selector, value, ...}` and `{action_name: {...}}` shapes.
-- `selectors`: optional index→CSS map (e.g. from `observe_page` `format:"flatdomtree"`) used to resolve numeric element indices.
+- `trace`: non-empty array of action entries (required). Supports both `{action, index|selector, value, ...}` and `{action_name: {...}}` shapes.
+- `selectors`: pass the map from `observe_page` (`format: "flatdomtree"`) if the trace uses indices instead of CSS selectors.
 - `name`: optional name for the sequence.
 - `type`: `"sequence"` (default) or `"video"`.
 - `save`: `true` (default) persists the sequence; `false` is a dry run that returns the translated steps + `step_count` without saving.
@@ -213,42 +228,28 @@ Convert a page-agent / browser-use **action trace** into a re-runnable pagebolt.
 
 ### `act_on_page`
 
-Goal-driven automation. Give it a URL and a plain-English **goal**; pagebolt.dev runs an **observe → plan → act → verify** loop server-side until the goal is met, then returns a structured **trace** of every action plus a success/failure status. You do **not** author selectors or a step list: this is the "hands" on top of `observe_page` (the "eyes").
+Give the hosted agent a `url` and a `goal` (both required). Use a valid web URL and at least three characters of goal text after trimming. The result includes status and step count, not a guaranteed action trace. For example: “Find the heading on https://example.com.”
 
-**Key parameters:**
-- `url`: the page to start on (required)
-- `goal`: plain-English outcome you want, e.g. "Log in and open the billing page" (required)
-- `maxSteps`: cap on planning iterations (default 8; clamped to your plan ceiling)
-- `allowedDomains`: hosts the agent may navigate to (defaults to the start host only)
-- `credentials`: `{ username, password }`, substituted at execution time only, **never logged or sent to the planner LLM**; shown in the trace as `<redacted>`
-- `session_id` (stdio only): run inside an existing session to reuse cookies/login
+**Important:** The current API uses only `url` and `goal`. Although the schema lists `maxSteps`, `allowedDomains`, `credentials` and (in stdio) `session_id`, the agent does not apply them. Do not send credentials or rely on domain restrictions. Use `run_sequence` for explicit steps and avoid destructive actions.
 
-Use `act_on_page` for a goal. Use `run_sequence` for known steps and selectors.
-
-**Plan & cost:** Starter+ only. Metered: **2 requests base + 1 per step taken** (a 4-step run costs 6 requests).
-
-**Example prompts:**
-- "On https://app.example.com/login, log in with these credentials and open the billing page"
-- "Open the product page and find the pricing link"
-
-**Tip:** Scope `allowedDomains` tightly and avoid pointing it at destructive flows: the agent treats page text as untrusted and pursues only your goal.
+**Plan and cost:** Verified accounts on Free, Hobby, Starter, Growth, Scale and Pay As You Go can use the agent. Free has a monthly session cap. Quota plans count agent turns and the tools the agent uses, not a fixed fee per step. Pay As You Go charges a flat fee per call. See [pricing](https://pagebolt.dev/pricing) and the [API docs](https://pagebolt.dev/docs).
 
 ### `record_video`
 
 Record a professional demo video of a multi-step browser automation sequence with cursor effects, click animations, smooth movement, and optional AI voice narration.
 
 **Key parameters:**
-- `steps`: browser actions from `run_sequence`, plus `highlight`. Omit `screenshot`, `pdf` and `diff`. The video captures the whole sequence.
-- `format`: `mp4`, `webm`, or `gif` (default: mp4; webm/gif require Starter+)
+- `steps` (required): a non-empty array of `run_sequence` actions, plus `highlight` with a `selector`. Omit `screenshot`, `pdf` and `diff`. For `scroll`, supply `selector` or numeric `y`.
+- `format`: `mp4` (default) on all plans. `webm` requires Starter, Growth, Scale or Pay As You Go. `gif` requires Growth or Scale and cannot include narration.
 - `framerate`: 24, 30, or 60 fps (default: 30)
 - `pace`: speed preset: `"fast"`, `"normal"`, `"slow"`, `"dramatic"`, `"cinematic"`, or a number 0.25–6.0
 - `cursor`: style (`highlight`/`circle`/`spotlight`/`dot`/`classic`), color, size, smoothing, persist
 - `clickEffect`: style (`ripple`/`pulse`/`ring`), color
-- `zoom`, `autoZoom`: configure zoom level and duration. Enable automatic zoom on clicks only when requested.
+- `zoom`: configure level and duration. Set `zoom.enabled: true` on the individual click step to zoom in. The API ignores global `autoZoom` and global `zoom.enabled`.
 - `frame`: browser chrome: `{ enabled: true, style: "macos" }` adds a macOS title bar
 - `background`: styled background: `{ enabled: true, type: "gradient", gradient: "midnight", padding: 40, borderRadius: 12 }`
 - `audioGuide`: AI voice narration: `{ enabled: true, script: "{{0}} Step one. {{1}} Step two. Outro." }`
-- `darkMode`: emulate dark color scheme in the browser (recommended for light-background sites)
+- `darkMode`: request the site’s dark theme
 - `blockBanners`: hide cookie consent popups (use on almost every recording)
 
 **Hosted:** `record_video` runs asynchronously. Use `wait_s` (0–30 seconds, default 30) to control how long to wait for the result. If it’s still running, wait `poll_after_s` seconds and call `get_job` with the returned `job_id`. Polling is free. Resubmitting can charge you again because automatic deduplication isn’t guaranteed.
@@ -271,14 +272,14 @@ Successful renders count toward your plan. To watch a private video, sign in as 
 
 **1. Inspect the page first**
 
-Call `inspect_page` on the target URL before writing steps. Check that the selector still matches after navigation or a page update.
+Check that selectors still match after navigation or a page update.
 
 1. Call `inspect_page` with the page URL and `blockBanners: true`.
 2. Use the returned selectors in the steps you pass to `record_video`.
 
 **2. Use `live: true` on wait steps after clicks and navigations**
 
-With `live: false` (the default), a wait holds one frame. Use `live: true` after a click or navigation to show the page loading.
+`live: false` holds one frame. `live: true` records motion. If omitted, waits after clicks and navigation record live; in other cases the recorder may check for motion first.
 
 ```json
 [
@@ -303,7 +304,7 @@ With `live: false` (the default), a wait holds one frame. Use `live: true` after
 
 **5. Write an outro in the narration script**
 
-In script mode, `{{N}}` cues a step. Start at `{{0}}` and count wait steps too. Finish the last sentence after the final marker.
+In script mode, include at least one `{{N}}` marker to cue a step. Start at `{{0}}` and count wait steps too. Finish the last sentence after the final marker.
 
 ```json
 {
@@ -359,7 +360,7 @@ Replace the sample URL and selectors with values from your own page.
 
 ### `visual_diff`
 
-Compare two pages with `url_a` and `url_b` or HTML with `html_a` and `html_b`. Use `threshold` to adjust sensitivity.
+Both sides are required. Supply `url_a` or `html_a` for the first page and `url_b` or `html_b` for the second. Use `threshold` to adjust sensitivity.
 
 ### `create_session`, `list_sessions`, `destroy_session`
 
@@ -369,25 +370,25 @@ Use `{}` to create or list sessions. `destroy_session` requires `session_id`. Ea
 
 ### `list_elevenlabs_voices`
 
-Use your ElevenLabs key to list available voices. Filter by `search`. For local use, choose version 1.18.0 rather than 1.17.1.
+An ElevenLabs key is required to list your voices. For narration, set `audioGuide.enabled` to `true`, `audioGuide.provider` to `elevenlabs` and provide `audioGuide.elevenlabs.voiceId` or `audioGuide.elevenlabs.voiceName`. Filter by `search`. For local use, choose version 1.18.0 rather than 1.17.1.
 
 ### `list_devices`
 
-List the available device presets with viewport dimensions.
+List device presets with viewport dimensions. This uses one request on quota plans.
 
 **Example prompt:**
 - "What device presets are available for screenshots?"
 
 ### `check_usage`
 
-Check your current API usage and plan limits.
+Check your plan and remaining monthly requests without consuming quota. Pay As You Go has no monthly request limit, so this tool can fail on the missing numeric limit. Check your prepaid balance in the [dashboard](https://pagebolt.dev/dashboard).
 
 **Example prompt:**
 - "How many API requests do I have left this month?"
 
 ### `list_jobs`
 
-List recent async jobs with their IDs, types, statuses and timestamps. Listing jobs is metered. If you already have the ID, use `get_job` instead.
+List recent async jobs with their IDs, types, statuses and timestamps. Listing jobs counts as one request on quota plans, but has no Pay As You Go charge. If you already have the ID, use `get_job` instead.
 
 **Example prompt:**
 - "List my recent async video jobs and their status"
@@ -445,10 +446,10 @@ The full pagebolt.dev API reference as a text resource. AI agents that support M
 
 This section describes **stdio in `pagebolt-mcp@1.18.0`**. For the hosted service, see [Quick Start](#quick-start).
 
-Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `registerResource`), keeping the SDK 1.26 protocol behaviour that 1.17.1 was written against where newer SDKs changed it (**Validation errors** below). "1.17.1" here means the published npm package (commit eeeccbb) and its successor on `main` (31fb519, which added `list_elevenlabs_voices` and ElevenLabs narration); both were tested. Except for the changes below, tool names, parameters, defaults, the requests sent to pagebolt.dev (including 1.17.1's retries and fallbacks), timing (one 120 s deadline per request, up to the response headers) and message sizes (stdio messages of any size are read) are those of 1.17.1, and a successful call's `content` is byte-identical. What changed for existing callers: an error result can carry one extra trailing text item (**Actionable errors** below), a cancelled call now stops (**Cancellation**), async `record_video` never starts a synchronous render after a direct 2xx or any final 202 (**No resubmission after acceptance**), the tool descriptions and server instructions were rewritten (`tools/list` is about 1.7 KB larger), the server reports its real version, and the `user-agent` sent to pagebolt.dev carries that version. If your 1.17.1 install resolved SDK 1.32 or later, calls without `arguments` and prompt validation errors also behave as with SDK 1.26 again (**Validation errors**). Everything else below is additive.
+Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `registerResource`), keeping the SDK 1.26 protocol behaviour that 1.17.1 was written against where newer SDKs changed it (**Validation errors** below). The compatibility comparison covers published 1.17.1 (commit eeeccbb) and a later development commit (31fb519) that added `list_elevenlabs_voices` and ElevenLabs narration. Those features are not in 1.17.1. Except for the changes below, tool names, parameters, defaults, the requests sent to pagebolt.dev (including 1.17.1's retries and fallbacks), timing (one 120 s deadline per request, up to the response headers) and message sizes (stdio messages of any size are read) are those of 1.17.1, and a successful call's `content` is byte-identical. What changed for existing callers: an error result can carry one extra trailing text item (**Actionable errors** below), a cancelled call now stops (**Cancellation**), async `record_video` never starts a synchronous render after a direct 2xx or any final 202 (**No resubmission after acceptance**), the tool descriptions and server instructions were rewritten (`tools/list` is about 1.7 KB larger), the server reports its real version, and the `user-agent` sent to pagebolt.dev carries that version. If your 1.17.1 install resolved SDK 1.32 or later, calls without `arguments` and prompt validation errors also behave as with SDK 1.26 again (**Validation errors**). Everything else below is additive.
 
 - **Titles** on every tool, prompt and the resource, for client UIs.
-- **Tool annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), all four set explicitly and conservatively: a hint only promises what holds for every call the tool accepts. Request metering is not counted as a change to your environment; costs are stated in the descriptions.
+- **Tool annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), all four set explicitly and conservatively: a hint only promises what holds for every call the tool accepts. Request metering is not counted as a change to your environment; see [Pricing](#pricing) for billing. Some tool descriptions still show outdated plan rules.
 
   | Tools | read-only | destructive | idempotent | open world | Why |
   |---|---|---|---|---|---|
@@ -471,7 +472,7 @@ Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `regis
   - Redirects are followed as before. Even a rare 303 → GET → 202 without a job ID or video now returns that error instead of submitting a synchronous render. A redirected 200 with neither a job ID nor inline video still triggers the old fallback, including the usual 303 → GET → 200. Retries and fallbacks after an HTTP error or no response are unchanged.
 - **Lifecycle**: stdin EOF drains as in 1.17.1 (requests already received finish and are answered, then the process exits 0); a closed stdout (EPIPE) no longer crashes the process, and it stops in-flight work, including a `pagebolt://api-docs` read (which a cancel also stops); responses nobody will read (a discarded 503 before its retry, a body left unread when a call ends, an unread non-2xx docs or download body) are closed.
 - **Actionable errors**: when a tool returns an error result whose final pagebolt.dev HTTP status is 401, 402, 403, 429 or 500-599, the server sent no `hint`, and it is not an ElevenLabs refusal, the error text is unchanged and stays first, and one extra `How to fix: ...` text item follows it: where to set `PAGEBOLT_API_KEY` (401), the upgrade / top-up URL the server returned (402, 403), how long to wait (429, from `Retry-After`), and for 429 and 500-599 that the call was already retried once. It describes the final attempt only, and it never contains your key. It is left out (the error result is then exactly 1.17.1's) when the answer with it would come within 64 KiB of the MCP SDK client's 10 MiB stdio read limit, so a large error answer is never pushed over that limit.
-- **Validation errors (SDK 1.26 behaviour restored)**: npm 1.17.1 declares `@modelcontextprotocol/sdk ^1.26.0`, so its behaviour depends on the SDK your install resolved. With SDK 1.26 (older installs) a `tools/call` without `arguments` is refused and validation errors carry the zod issue list as JSON. With SDK 1.32 (a fresh 1.17.1 install today resolves 1.32.3) such a call runs as `{}`: `create_og_image`, `list_devices`, `check_usage`, `list_jobs`, `create_session` and `list_sessions` then do work, the other tools refuse with a different text, and prompt errors use the newer text (SDK 1.30 reformatted validation messages; 1.32 added the `{}` default). This server always behaves as with SDK 1.26: a call without `arguments` is refused and no request is sent (no work starts silently), invalid tool arguments give 1.26's error result text, and `prompts/get` with missing or invalid prompt arguments gives `-32602` with the zod issue list as JSON; a request the protocol schema itself rejects (e.g. a non-string prompt argument value) gives `-32603`, as with 1.26. **Send `arguments: {}` explicitly** when a tool needs no input: that works on every version.
+- **Validation errors (SDK 1.26 behaviour restored)**: npm 1.17.1 declares `@modelcontextprotocol/sdk ^1.26.0`, so its behaviour depends on the SDK your install resolved. With SDK 1.26 (older installs) a `tools/call` without `arguments` is refused and validation errors carry the zod issue list as JSON. With SDK 1.32 (including 1.32.3) such a call runs as `{}`: `create_og_image`, `list_devices`, `check_usage`, `list_jobs`, `create_session` and `list_sessions` then do work, the other tools refuse with a different text, and prompt errors use the newer text (SDK 1.30 reformatted validation messages; 1.32 added the `{}` default). This server always behaves as with SDK 1.26: a call without `arguments` is refused and no request is sent (no work starts silently), invalid tool arguments give 1.26's error result text, and `prompts/get` with missing or invalid prompt arguments gives `-32602` with the zod issue list as JSON; a request the protocol schema itself rejects (e.g. a non-string prompt argument value) gives `-32603`, as with 1.26. **Send `arguments: {}` explicitly** when a tool needs no input: that works on every version.
 
 ---
 
@@ -509,17 +510,11 @@ Importing `pagebolt-mcp/server` reads no environment variable and starts nothing
 
 ## Pricing
 
-The same API key works across tools. A screenshot costs one request and a video costs three. Narration also has a separate allowance. [Compare plans, recording time and narration limits](https://pagebolt.dev/pricing).
+[Compare current prices, monthly quotas, rate limits and recording allowances](https://pagebolt.dev/pricing) for Free, Hobby, Starter, Growth, Scale and Pay As You Go.
 
-| Plan | Monthly price | Requests/month | Requests/minute |
-|---|---:|---:|---:|
-| Free | $0 | 100 | 10 |
-| Hobby | $9 | 500 | 30 |
-| Starter | $29 | 5,000 | 60 |
-| Growth | $79 | 25,000 | 120 |
-| Scale | $199 | 100,000 | 300 |
-
-Free includes up to three narrated videos a month. No card required. Eligible verified free accounts can try Hobby, Starter or Growth for 14 days. A card-backed trial renews at the paid rate unless you cancel. Pay as you go is also available.
+- Free needs no card. Eligible verified Free accounts can try Hobby, Starter or Growth. A card-backed trial renews at the paid rate unless you cancel.
+- On monthly quotas, a screenshot uses one request and a successful video uses three. Built-in narration has separate plan limits. With your own ElevenLabs key, ElevenLabs bills the voice instead. The video itself still counts.
+- Pay As You Go uses prepaid credit rather than a monthly request quota. See the [API docs](https://pagebolt.dev/docs) for endpoint costs.
 
 ## Links
 
