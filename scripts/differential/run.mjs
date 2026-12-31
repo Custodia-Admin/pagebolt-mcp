@@ -155,7 +155,7 @@ function normalResponse(method, path, body, stubUrl) {
     case 'POST /api/v1/observe': return ok({ url: 'https://example.com', title: 'Example', pageType: 'generic', elements: [{ id: 'e1', role: 'button', name: 'Go', selector: '#go' }], stats: { elementCount: 1, estimatedTokens: 9 }, duration_ms: 5 });
     case 'POST /api/v1/sequences': return ok({ id: 'seq_1', name: json.name }, 201);
     case 'POST /api/v1/sequences/import': return ok({ steps: [{ action: 'navigate', url: 'https://example.com' }], step_count: 1, saved: false });
-    case 'POST /api/v1/act': return ok({ status: 'success', goal: 'Find pricing', steps_taken: 1, final_url: 'https://example.com/pricing', trace: [{ step: 1, action: 'click', target: '#p', result: 'ok' }], usage: { act_cost: 3, remaining: 9 } });
+    case 'POST /api/v1/act': return ok({ status: 'success', goal: 'Find pricing', steps_taken: 1, final_url: 'https://example.com/pricing', trace: [{ step: 1, action: 'click', target: '#p', result: 'ok' }], usage: { inputTokens: 77, outputTokens: 22, turns: 2, toolCalls: 1, requestsCharged: 3, act_cost: 3, remaining: 9 } });
     case 'POST /api/v1/diff': return ok({ diff_image: PNG, changed_pct: 1.5, changed_pixels: 15, total_pixels: 1000, url_a: 'https://a.example.com', url_b: 'https://b.example.com', duration_ms: 5 });
     case 'GET /api/v1/devices': return ok({ devices: [{ id: 'iphone_14_pro', name: 'iPhone 14 Pro', width: 393, height: 852, deviceScaleFactor: 3, mobile: true }] });
     case 'GET /api/v1/elevenlabs/voices': return ok({ provider: 'elevenlabs', voices: [{ voice_id: 'v1', name: 'Rachel', category: 'premade' }], has_more: false });

@@ -16,7 +16,7 @@
 //   triggeredAt (ms, when the scripted trigger fired; null if never),
 //   cancelSentAt, answeredBeforeTrigger, openAfterAnswer: [..], notes: [..]
 // }
-import { REDIRECT_202, RULE_INDEX, scenarioKey, outcomeClass, guidanceText, acceptedText } from './rules.mjs';
+import { REDIRECT_202, RULE_INDEX, scenarioKey, outcomeClass, guidanceText, acceptedText, ACT_NOTE } from './rules.mjs';
 
 export const reqKey = (r) => `${r.method} ${r.path} ${r.hash}`;
 const filesKey = (r) => JSON.stringify(r.files.map((f) => [f.name, f.hash]));
@@ -65,6 +65,22 @@ function expectedHead(row, s, b, h) {
       outcome: { kind: 'result', isError: true, content: [{ type: 'text', text: acceptedText(row.reason) }] },
       files: '[]',
     };
+  }
+  if (row.rule === 'ACT_ONCE') {
+    const { error, status, unknown = false, sent = 1, resent = true } = row;
+    const posts = b.requests.filter((q) => q.method === 'POST').map(reqKey);
+    if (posts.length !== (resent ? 2 : 1) || new Set(posts).size !== 1) return { error: `base sent ${posts.length} POST(s), expected ${resent ? 'the same one twice' : 'one'}` };
+    const content = [{ type: 'text', text: `Act error: ${error}` }];
+    if (!resent && outKey(b.outcome) !== outKey({ kind: 'result', isError: true, content })) return { error: `base outcome is not "${error}"` };
+    if (status) content.push({ type: 'text', text: guidanceText(status, true) });
+    if (unknown) content.push({ type: 'text', text: ACT_NOTE });
+    return { requests: b.requests.slice(0, sent).map(reqKey), outcome: { kind: 'result', isError: true, content }, files: '[]' };
+  }
+  if (row.rule === 'ACT_USAGE') {
+    const [was, now] = ['\nUsage: undefined planner calls, ', '\nUsage: 2 planner calls, ']; // the stub's usage.turns
+    const [first, ...rest] = b.outcome.content;
+    if (!first.text.includes(was)) return { error: 'base text lacks "undefined planner calls"' };
+    return { requests: b.requests.map(reqKey), outcome: { ...b.outcome, content: [{ ...first, text: first.text.replace(was, now) }, ...rest] }, files: filesKey(b) };
   }
   return { error: `unknown rule ${row.rule}` };
 }

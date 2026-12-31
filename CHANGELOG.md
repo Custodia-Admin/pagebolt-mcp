@@ -5,6 +5,17 @@ All notable changes to the PageBolt MCP server are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`act_on_page` (local stdio) starts at most one run per call.** It sends one request and never repeats it. Before, a 4xx or 5xx answer or a broken connection sent it a second time, which could start and charge a second run. That includes 429 and 503: the API can answer 503 after a run has started. The other tools still retry once. After a timeout, a broken connection or an unreadable answer, an extra text item says the run may have started and may be charged.
+- **`act_on_page` usage line** shows the number of planner calls instead of `undefined`, and leaves out anything the API does not send. Pay-as-you-go calls no longer say `null remaining`.
+
+### Removed
+
+- **`allowedDomains`, `credentials` and `session_id` from `act_on_page`.** The API refuses them. A client that still sends one gets an error result, `MCP error -32602: allowedDomains is not supported by act_on_page. Nothing was run or charged.`, and no request is sent.
+
 ## [1.18.1] - 2026-12-31
 
 Published to npm as `next`; `latest` remains 1.17.1.

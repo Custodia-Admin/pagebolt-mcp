@@ -427,7 +427,7 @@ PageBolt runs web capture and browser automation in its cloud browser. This is P
 
 ## Which tool
 - See a page: take_screenshot (image), observe_page (compact agent view: id-indexed elements, page type, suggested actions; optional content, ARIA tree, screenshot, console), inspect_page (full raw inventory of elements, headings, forms, links, images with selectors).
-- Act: run_sequence when you know the exact steps and selectors (cheaper, deterministic); act_on_page when you only know the outcome, e.g. "log in and open billing" (verified email required).
+- Act: run_sequence when you know the exact steps and selectors (cheaper, deterministic); act_on_page when you only know the outcome, e.g. "find the pricing page" (verified email required).
 - Record: record_video (returns a job; get_job for the result). Compare: visual_diff, or a "diff" step in run_sequence. Documents: generate_pdf, create_og_image.
 - Reuse: export_sequence (editable JSON / Saved Automations), import_agent_trace (browser-use / page-agent trace to sequence).
 - Cost per call: 1 request for take_screenshot, generate_pdf, create_og_image, inspect_page, observe_page, visual_diff; run_sequence 1 per output; record_video 3; act_on_page 1 request per planning turn plus successful tools (PAYG: flat $0.20 per call including tools). Free: list_devices, check_usage, export_sequence, import_agent_trace, list_elevenlabs_voices.

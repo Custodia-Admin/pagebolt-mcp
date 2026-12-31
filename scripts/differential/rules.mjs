@@ -12,8 +12,8 @@
 // EOF (answer, exit, responses left connected) are invariants no rule can
 // waive.
 //
-// This branch (PR B, stacked on PR A) has three rules: GUIDANCE (PR A),
-// CANCEL and ACCEPTED_NO_RESUBMIT. Both new rules are exact: a cancelled call
+// Five rules: GUIDANCE, CANCEL, ACCEPTED_NO_RESUBMIT, ACT_ONCE and ACT_USAGE
+// (the last two only for act_on_page). CANCEL and ACCEPTED_NO_RESUBMIT are exact: a cancelled call
 // sends exactly base's first `target` requests (the stub holds the target's
 // answer until the server closes it, so there is no grace window), and an
 // accepted enqueue is a documented difference only where base's own record
@@ -23,17 +23,21 @@ export const RULES = {
   GUIDANCE: 'HEAD appends exactly one "How to fix:" text item to an error result whose final PageBolt HTTP status is 401/402/403/429/500-599 (no server hint, not an ElevenLabs refusal). Base content is unchanged and first; same requests, same files. The appended text is computed by the harness from the scripted status, which must equal the status in base content[0].',
   CANCEL: 'HEAD honours notifications/cancelled for every request id (including 0 and ""): it stops at once. HEAD sends no answer, writes no file, and its requests are exactly base\'s first T requests, T = the target request, whose answer the stub holds until the server closes it (no grace window). Base 31fb519 ignores the cancel and keeps working (for ids 0 and "" it also answers).',
   ACCEPTED_NO_RESUBMIT: 'record_video async, direct 2xx or final 202. Base submitted a synchronous render after a failed body read or missing job id. HEAD preserves the enqueue and any redirect hop, omits only the sync POST and returns one isError text naming the status, no resend and list_jobs. No file.',
+  ACT_ONCE: 'act_on_page is sent once. Where base sent the POST again (4xx, 5xx, broken connection), HEAD stops after the first and returns that error, with guidance that says it was not sent again. Where no HTTP answer could be used (timeout, broken connection, unreadable body), one extra text item says the run may have started.',
+  ACT_USAGE: 'act_on_page usage line: the API sends usage.turns, not plannerCalls. Base printed "undefined planner calls"; HEAD prints the number. Same requests, every other byte unchanged.',
 };
 
 // Exact guidance texts (src/index.mjs apiErrorGuidance), for the stub's error
 // bodies (no hint, no upgrade_url). <STUB> is the stub's base URL as
 // normalised by the harness.
-export function guidanceText(status) {
+export function guidanceText(status, once = false) {
   if (status === 401) {
     return 'How to fix: PageBolt did not accept the API key (HTTP 401). Set PAGEBOLT_API_KEY in this MCP server\'s environment (the "env" block of your MCP client config) to a valid key from <STUB>/settings#api-keys, then restart the MCP server.';
   }
+  const retried = once ? 'this request was not sent again automatically, because it may start billable work' : 'this call was already retried once';
+  if (once && status === 429) return `How to fix: rate limited (HTTP 429) (plan limit: 60 requests/minute); ${retried}. Wait 2s before calling again, or upgrade for a higher limit at <STUB>/settings#billing.`;
   if (status >= 500 && status <= 599) {
-    return `How to fix: PageBolt had a server-side error (HTTP ${status}); this call was already retried once. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
+    return `How to fix: PageBolt had a server-side error (HTTP ${status}); ${retried}. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
   }
   throw new Error(`no guidance text in the table for HTTP ${status}`);
 }
@@ -42,6 +46,26 @@ export function acceptedText(reason) {
   return `Video recording error: PageBolt API error: PageBolt accepted the request (HTTP 202) but ${reason}. ` +
     'The request was not resent, because that could start and charge the same work twice. For a video, check list_jobs for the job before trying again.';
 }
+
+/**
+ * ACT_ONCE: behaviour -> base's class, HEAD's error text, and either the
+ * guided HTTP status or `unknown` (no usable answer: the run may exist).
+ * `resent: false`: base did not send twice either; only the note is new.
+ */
+export const ACT_NOTE = 'How to fix: PageBolt may have started this run and may charge for it, so it was not sent again. See check_usage before you call act_on_page again.';
+const ACT_ONCE = {
+  http400: { base: 'ok', error: 'PageBolt API error (400): Bad request' },
+  http500: { base: 'ok', error: 'PageBolt API error (500): boom', status: 500 },
+  'http500-always': { base: 'error', error: 'PageBolt API error (500): boom', status: 500 },
+  'http401-then-stalled-headers': { base: 'error', error: 'PageBolt API error (401): Invalid API key.', status: 401 },
+  http429: { base: 'ok', error: 'PageBolt API error (429): Rate limit exceeded.', status: 429 },
+  'http429-retry-after': { base: 'ok', error: 'PageBolt API error (429): Rate limit exceeded.', status: 429 },
+  'see-other-then-503': { base: 'ok', error: 'PageBolt API error (503): busy', status: 503, sent: 2 }, // the POST and the GET it was redirected to
+  'http503-stalled-body': { base: 'ok', error: 'PageBolt API error (503): HTTP 503 Service Unavailable', status: 503 },
+  reset: { base: 'ok', error: 'fetch failed', unknown: true },
+  'stalled-headers': { base: 'error', error: 'PageBolt API error: request timed out after 120s. The target site may be slow or unresponsive.', unknown: true, resent: false },
+  'stalled-body': { base: 'error', error: 'terminated', unknown: true, resent: false },
+};
 
 /** Tool variants in the matrix and the role of each target request in their normal flow. */
 export const ROLES = {
@@ -125,13 +149,15 @@ function buildRows() {
   // is a plain fetch whose failure is not an error result: no row).
   for (const [tv, roles] of Object.entries(ROLES)) {
     for (const [, role] of Object.entries(roles)) {
-      if (role === 'download GET') continue;
+      if (role === 'download GET' || tv === 'act_on_page') continue; // act: ACT_ONCE
       add('GUIDANCE', tv, role, 'http500-always', NONE_LIKE, 'error', { status: 500 });
     }
   }
   // A 401 carrying the user's ElevenLabs key is final (no retry, as on base),
   // so its 401 is the final status; every other tool retries into the stall.
   add('GUIDANCE', 'list_elevenlabs_voices', 'GET', 'http401-then-stalled-headers', NONE_LIKE, 'error', { status: 401 });
+  for (const [behaviour, { base, ...extra }] of Object.entries(ACT_ONCE)) add('ACT_ONCE', 'act_on_page', 'POST', behaviour, NONE_LIKE, base, extra);
+  for (const behaviour of ['normal', 'slow-body', 'redirect']) add('ACT_USAGE', 'act_on_page', 'POST', behaviour, NONE_LIKE, 'ok');
   // CANCEL: every cancel scenario, whatever base did.
   for (const [tv, roles] of Object.entries(ROLES)) {
     for (const role of Object.values(roles)) {

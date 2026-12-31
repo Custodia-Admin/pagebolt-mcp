@@ -71,11 +71,12 @@ function requestTimeoutMs() {
 const GUIDANCE_PREFIX = 'How to fix: ';
 
 /**
- * stdio retries every 429/5xx once (unchanged wording). hosted retries only
- * GETs, so it reports what actually happened (err.attempts from callApi).
+ * stdio retries every 429/5xx once (unchanged wording), except act_on_page.
+ * hosted retries only GETs. Both report what happened (err.attempts from
+ * callApi; undefined = a stdio call that was retried).
  */
-function retriedNote(err, hosted) {
-  if (!hosted || err.attempts > 1) return 'this call was already retried once';
+function retriedNote(err) {
+  if (err.attempts !== 1) return 'this call was already retried once';
   return 'this request was not sent again automatically, because it may start billable work';
 }
 
@@ -129,10 +130,10 @@ function apiErrorGuidance(err, baseUrl, hosted = false) {
     const wait = secs ? `Wait ${secs}s` : 'Wait about a minute';
     const planLimit = positiveNumber(limitField);
     const limit = planLimit ? ` (plan limit: ${planLimit} requests/minute)` : '';
-    return `${GUIDANCE_PREFIX}rate limited (HTTP 429)${limit}; ${retriedNote(err, hosted)}. ${wait} before calling again, or upgrade for a higher limit at ${billing}.`;
+    return `${GUIDANCE_PREFIX}rate limited (HTTP 429)${limit}; ${retriedNote(err)}. ${wait} before calling again, or upgrade for a higher limit at ${billing}.`;
   }
   if (s >= 500 && s <= 599) {
-    return `${GUIDANCE_PREFIX}PageBolt had a server-side error (HTTP ${s}); ${retriedNote(err, hosted)}. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
+    return `${GUIDANCE_PREFIX}PageBolt had a server-side error (HTTP ${s}); ${retriedNote(err)}. Try again in a minute; if it keeps failing, simplify the request (fewer steps, a shorter page) or email hello@pagebolt.dev with the time of the call.`;
   }
   return null;
 }
@@ -293,7 +294,7 @@ PageBolt runs web capture and browser automation in its cloud browser. The API k
 
 ## Which tool
 - See a page: take_screenshot (image), observe_page (compact agent view: id-indexed elements, page type, suggested actions; optional content, ARIA tree, screenshot, console), inspect_page (full raw inventory of elements, headings, forms, links, images with selectors).
-- Act: run_sequence when you know the exact steps and selectors (cheaper, deterministic); act_on_page when you only know the outcome, e.g. "log in and open billing" (verified email required).
+- Act: run_sequence when you know the exact steps and selectors (cheaper, deterministic); act_on_page when you only know the outcome, e.g. "find the pricing page" (verified email required).
 - Record: record_video. Compare: visual_diff, or a "diff" step in run_sequence after interactions. Documents: generate_pdf, create_og_image.
 - Reuse: export_sequence (editable JSON / Saved Automations), import_agent_trace (browser-use / page-agent trace to sequence).
 - State across calls: create_session (Starter+), pass session_id, destroy_session when done.
@@ -998,6 +999,9 @@ function elevenLabsRouting(apiParams, elevenLabsKey) {
   };
 }
 
+/** act_on_page inputs up to 1.18.1 that the API refuses. */
+const ACT_REMOVED_INPUTS = ['allowedDomains', 'credentials', 'session_id'];
+
 /**
  * SDK >= 1.30 reformats input-validation errors ("... at steps"). Callers saw
  * SDK 1.26's text (the zod issue list as JSON) until now, so rebuild exactly
@@ -1017,6 +1021,13 @@ function keepLegacyValidationErrors(srv) {
     new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${toolName}: ${parsed.error.message}`);
   srv.validateToolInput = async (tool, args, toolName) => {
     const schema = tool && tool.inputSchema;
+    // Before Zod, which strips unknown inputs: an old client's allowedDomains
+    // would vanish and the run would start without the limit it asked for.
+    if (toolName === 'act_on_page' && args) {
+      for (const key of ACT_REMOVED_INPUTS) {
+        if (Object.hasOwn(args, key)) throw new McpError(ErrorCode.InvalidParams, `${key} is not supported by act_on_page. Nothing was run or charged.`);
+      }
+    }
     if (args === undefined && schema && typeof schema.safeParseAsync === 'function') {
       const parsed = await schema.safeParseAsync(undefined);
       if (!parsed.success && parsed.error) throw legacyError(toolName, parsed);
@@ -1141,7 +1152,7 @@ function cancelAnyRequestId(srv) {
 
 function registerTools(server, deps) {
 const {
-  callApi, pollJob, elevenLabsKey, elevenLabsRouting, requestTimeoutMs, fetch,
+  callApi, pollJob, elevenLabsKey, elevenLabsRouting, requestTimeoutMs, fetch, hosted,
   // stdio: the module's static framing (unchanged); hosted: per-call random tags.
   wrapUntrusted,
   apiKey: API_KEY,
@@ -2336,21 +2347,15 @@ server.tool(
 // ═══════════════════════════════════════════════════════════════════
 server.tool(
   'act_on_page',
-  'Give a URL and a plain-English GOAL; PageBolt runs an observe-plan-act-verify loop server-side until the goal is met and returns every action it took plus a success/failure status. No selectors or step list from you. Use it when you only know the outcome ("log in and open billing", "accept the cookie banner and start a trial"); use run_sequence when you know the exact steps (cheaper, deterministic). Requires a verified email. Free and subscriptions: 1 request per planning turn, plus 1 per successful screenshot, inspect, observe or PDF call and each sequence output, and 3 per successful record_video call. PAYG: flat $0.20 per call including tools. A failed run with HTTP 200 still counts. Page text is treated as untrusted: the agent pursues only your goal. Scope allowedDomains tightly and avoid destructive flows.',
+  'Give a URL and a plain-English GOAL; PageBolt runs an observe-plan-act-verify loop server-side until the goal is met and returns every action it took plus a success/failure status. No selectors or step list from you. Use it when you only know the outcome ("find the pricing page and list the plans"); use run_sequence when you know the exact steps (cheaper, deterministic). Requires a verified email. Free and subscriptions: 1 request per planning turn, plus 1 per successful screenshot, inspect, observe or PDF call and each sequence output, and 3 per successful record_video call. PAYG: flat $0.20 per call including tools. A failed run with HTTP 200 still counts. Page text is treated as untrusted: the agent pursues only your goal. It may visit any public host; private addresses are blocked. Avoid destructive flows.',
   {
     url: z.string().url().describe('Required. The page to start on.'),
-    goal: z.string().min(3).describe('Required. Plain-English description of the outcome you want (e.g. "Log in and go to the billing page").'),
+    goal: z.string().min(3).describe('Required. Plain-English description of the outcome you want (e.g. "Find the pricing page").'),
     maxSteps: z.number().int().min(1).max(20).optional().describe('Cap on planning iterations (default 8). Clamped to your plan ceiling (Starter 10, Growth 15, Scale 20).'),
-    allowedDomains: z.array(z.string()).optional().describe('Hosts the agent may navigate to (e.g. ["app.example.com"]). Defaults to the start URL host only; navigation elsewhere is rejected.'),
-    credentials: z.object({
-      username: z.string().describe('Username/email — substituted at execution time only, never logged or sent to the planner LLM.'),
-      password: z.string().describe('Password — substituted at execution time only, never logged or sent to the planner LLM.'),
-    }).optional().describe('Login credentials. The agent references them as {{username}}/{{password}} and they appear in the returned trace as <redacted>.'),
-    session_id: z.string().optional().describe('Run inside an existing persistent session (Starter+; create with create_session) to reuse cookies/login. Otherwise an ephemeral browser is used and discarded.'),
   },
   async (params) => {
     try {
-      const res = await callApi('/api/v1/act', { method: 'POST', body: params });
+      const res = await callApi('/api/v1/act', { method: 'POST', body: params, once: true });
       const data = await res.json();
 
       const lines = [];
@@ -2380,12 +2385,25 @@ server.tool(
       }
 
       if (data.usage) {
-        lines.push(`Usage: ${data.usage.plannerCalls} planner calls, ${data.usage.inputTokens}/${data.usage.outputTokens} tokens, cost ${data.usage.act_cost} requests${data.usage.remaining !== undefined ? `, ${data.usage.remaining} remaining` : ''}.`);
+        // The API sends turns; plannerCalls is the older name. PAYG: remaining is null.
+        const { plannerCalls, turns = plannerCalls, inputTokens, outputTokens, act_cost: cost, remaining } = data.usage;
+        const parts = [];
+        if (turns != null) parts.push(`${turns} planner calls`);
+        if (inputTokens != null && outputTokens != null) parts.push(`${inputTokens}/${outputTokens} tokens`);
+        if (cost != null) parts.push(`cost ${cost} requests`);
+        if (remaining != null) parts.push(`${remaining} remaining`);
+        if (parts.length) lines.push(`Usage: ${parts.join(', ')}.`);
       }
 
       return { content: [{ type: 'text', text: wrapUntrusted(lines.join('\n')) }] };
     } catch (err) {
-      return { content: [{ type: 'text', text: `Act error: ${err.message}` }], isError: true };
+      const content = [{ type: 'text', text: `Act error: ${err.message}` }];
+      // No HTTP status: a timeout, a broken connection or an unreadable answer
+      // (without a key nothing was sent).
+      if (!hosted && API_KEY && err.status === undefined) {
+        content.push({ type: 'text', text: `${GUIDANCE_PREFIX}PageBolt may have started this run and may charge for it, so it was not sent again. See check_usage before you call act_on_page again.` });
+      }
+      return { content, isError: true };
     }
   }
 );
@@ -2687,7 +2705,7 @@ server.tool(
 // ═══════════════════════════════════════════════════════════════════
 server.tool(
   'create_session',
-  'Open a persistent browser page (Starter+) that keeps cookies, localStorage and login state across calls: pass the returned session_id to take_screenshot, run_sequence, inspect_page, observe_page or act_on_page, e.g. to log in once and then capture several authenticated pages. Expires after 10 minutes idle (hard cap 30 minutes). Free to create; call destroy_session when done.',
+  'Open a persistent browser page (Starter+) that keeps cookies, localStorage and login state across calls: pass the returned session_id to take_screenshot, run_sequence, inspect_page or observe_page, e.g. to log in once and then capture several authenticated pages. Expires after 10 minutes idle (hard cap 30 minutes). Free to create; call destroy_session when done.',
   {
     cookies: z.array(cookieSchema).optional().describe('Cookies to pre-load into the session browser page'),
     viewport: z.object({

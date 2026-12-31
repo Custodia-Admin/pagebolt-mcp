@@ -315,7 +315,10 @@ export function createHttpClient(cfg) {
 
     // A bounded record_video poll owns its retries: each must consume a
     // poll slot and observe the same start-to-start spacing as a success.
-    const retries = deadline === null ? MAX_RETRIES : 0;
+    // options.once (act_on_page): one request per call, whatever comes back. A
+    // second one could start and charge a second run.
+    const once = options.once === true;
+    const retries = deadline === null && !once ? MAX_RETRIES : 0;
     let lastError;
     for (let attempt = 0; attempt <= retries; attempt++) {
       assertMaySend(ctx, method);
@@ -364,7 +367,9 @@ export function createHttpClient(cfg) {
         // The deadline covers the headers only (stdio always; hosted without
         // bodyDeadline and without a wait budget).
         const timedBody = !!policy && (bodyDeadline || deadline !== null);
-        if (!timedBody) clearTimeout(timer);
+        // stdio, once: an error body is read under the deadline too. With no retry
+        // to move on to, a stalled one would hold the call for minutes.
+        if (!timedBody && (policy || !once || res.ok)) clearTimeout(timer);
 
         if (policy && (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400))) {
           const redirectErr = new Error(`PageBolt API error (${res.status || 'redirect'}): the API answered with a redirect, which this server never follows (the API key is sent only to ${baseUrl}).`);
@@ -434,7 +439,7 @@ export function createHttpClient(cfg) {
         httpErr.status = res.status;
         httpErr.api = errJson && typeof errJson === 'object' ? errJson : {};
         httpErr.retryAfterHeader = res.headers.get('retry-after');
-        if (policy) httpErr.attempts = attempt + 1; // how many times this request was sent (guidance wording)
+        if (policy || once) httpErr.attempts = attempt + 1; // how many times this request was sent (guidance wording)
         throw httpErr;
       } catch (err) {
         clearTimeout(timer);
