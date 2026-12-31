@@ -85,6 +85,7 @@ function refuseForbidden(value, ctx, { exactTopLevel = false, skip = null } = {}
 // hosted upstream deadline is that value + 5 s, so the API always answers
 // (or times out with its own 504) before this server gives up.
 const API_TIMEOUT_MS = [
+  ['/api/v1/act', 110_000, 'POST'],
   ['/api/v1/sequence', 125_000],
   ['/api/v1/video', 380_000],
 ];
@@ -101,7 +102,8 @@ const UPSTREAM_MARGIN_MS = 5_000;
 export function hostedTimeoutMs(endpoint, method = 'GET') {
   const path = String(endpoint).split('?')[0];
   if (path === '/api/v1/video' && method === 'POST') return API_DEFAULT_TIMEOUT_MS + UPSTREAM_MARGIN_MS;
-  for (const [prefix, ms] of API_TIMEOUT_MS) {
+  for (const [prefix, ms, verb] of API_TIMEOUT_MS) {
+    if (verb && verb !== method) continue;
     if (path === prefix || path.startsWith(`${prefix}/`)) return ms + UPSTREAM_MARGIN_MS;
   }
   return API_DEFAULT_TIMEOUT_MS + UPSTREAM_MARGIN_MS;

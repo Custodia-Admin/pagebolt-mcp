@@ -336,7 +336,7 @@ test('8: a timed-out POST is never retried (hosted)', async () => {
 test('9: upstream timeout = the API request timeout + 5 s per tool (enqueue-only video: 40 s)', () => {
   const table = {
     'POST /api/v1/screenshot': 40_000, 'POST /api/v1/pdf': 40_000, 'POST /api/v1/og-image': 40_000,
-    'POST /api/v1/inspect': 40_000, 'POST /api/v1/observe': 40_000, 'POST /api/v1/act': 40_000, 'POST /api/v1/diff': 40_000,
+    'POST /api/v1/inspect': 40_000, 'POST /api/v1/observe': 40_000, 'POST /api/v1/act': 115_000, 'GET /api/v1/act': 40_000, 'POST /api/v1/diff': 40_000,
     'POST /api/v1/sequence': 130_000, 'POST /api/v1/sequences': 40_000, 'POST /api/v1/sequences/import': 40_000,
     'POST /api/v1/video': 40_000, 'GET /api/v1/jobs/j?wait=30&sign=1': 40_000, 'GET /api/v1/jobs': 40_000,
     'GET /api/v1/usage': 40_000, 'GET /api/v1/devices': 40_000, 'GET /api/v1/elevenlabs/voices': 40_000,
@@ -346,6 +346,29 @@ test('9: upstream timeout = the API request timeout + 5 s per tool (enqueue-only
     assert.equal(hostedTimeoutMs(endpoint, method), ms, k);
   }
   assert.ok(hostedTimeoutMs('/api/v1/jobs/j?wait=30', 'GET') > HOSTED_MAX_WAIT_S * 1000, 'a long poll always fits its deadline');
+});
+
+test('9: hosted Act remains open through 110 s and stops at 115 s without retry', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const signals = [];
+    const client = createHttpClient({
+      apiKey: HOSTED_KEY, policy: hostedHttpPolicy(),
+      fetch: async (_url, { signal }) => {
+        signals.push(signal);
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+      },
+    });
+    const result = client.callApi('/api/v1/act', { method: 'POST', body: {} }).catch(e => e.message);
+    await Promise.resolve();
+    mock.timers.tick(114_999);
+    assert.equal(signals[0].aborted, false);
+    mock.timers.tick(1);
+    assert.match(await result, /timed out after 115s/);
+    assert.equal(signals.length, 1);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 // ─── 10. Untrusted content and openWorldHint ─────────────────────
