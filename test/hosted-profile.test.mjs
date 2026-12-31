@@ -778,6 +778,14 @@ test('hosted text: tools, instructions and every prompt variant never mention se
   });
 });
 
+test('hosted Act prices planning turns and successful tools, not steps', async () => {
+  await withServer({ handler: stubApi() }, async (client) => {
+    const act = (await client.listTools()).tools.find(t => t.name === 'act_on_page');
+    assert.match(client.getInstructions(), /act_on_page 1 request per planning turn plus successful tools \(PAYG: flat \$0\.20 per call including tools\)/);
+    assert.match(act.description, /1 request per planning turn.*1 per successful screenshot.*each sequence output.*3 per successful record_video.*\$0\.20 per call including tools/);
+  });
+});
+
 test('hosted text: job polling (get_job, list_jobs) is never called free', async () => {
   await withServer({ handler: stubApi() }, async (client) => {
     const tools = (await client.listTools()).tools;
