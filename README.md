@@ -224,21 +224,30 @@ Goal-driven automation. Give it a URL and a plain-English **goal**; PageBolt run
 
 **Key parameters:**
 - `url` — the page to start on (required)
-- `goal` — plain-English outcome you want, e.g. "Log in and open the billing page" (required)
+- `goal` — plain-English outcome you want, e.g. "Find the pricing page" (required)
 - `maxSteps` — cap on planning iterations (default 8; clamped to your plan ceiling)
-- `allowedDomains` — hosts the agent may navigate to (defaults to the start host only)
-- `credentials` — `{ username, password }`, substituted at execution time only, **never logged or sent to the planner LLM**; shown in the trace as `<redacted>`
-- `session_id` — run inside an existing session to reuse cookies/login
 
 **When to use which:** use `act_on_page` when you only know the *outcome*; use `run_sequence` when you already know the exact deterministic steps/selectors (cheaper).
 
-**Plan & cost:** Starter+ only. Metered: **2 requests base + 1 per step taken** (a 4-step run costs 6 requests).
+**Plans and cost:** All plans require a verified email. Free includes 3 hosted agent sessions per month with tool and request limits.
+
+Free and subscriptions: 1 request per planning turn, plus 1 per successful screenshot, inspect, observe or PDF call and per sequence output, and 3 per successful record_video call.
+
+Pay as you go (PAYG): $0.20 per call including tools. A failed run with HTTP 200 still counts. Usage counts requests, not dollars.
 
 **Example prompts:**
-- "On https://app.example.com/login, log in with these credentials and open the billing page"
-- "Go to https://example.com and accept the cookie banner, then start a free trial"
+- "On https://example.com, open the link and report the page title"
+- "Find the pricing page and list the available plans"
 
-**Tip:** Scope `allowedDomains` tightly and avoid pointing it at destructive flows — the agent treats page text as untrusted and pursues only your goal.
+**Tip:** The agent may visit any public host. Private addresses are blocked. Act stops after 110 seconds. Avoid destructive actions.
+
+**One request per call:** a call sends at most one request to pagebolt.dev. It is not repeated after an error or a lost connection, and redirects are refused.
+
+**After an error:** unless the message says the call was refused or not sent, the run may have started and may be charged. Do not call it again automatically. Check the target site and your billing first. A new call always starts a new run. It does not show the status of the last one.
+
+**Cancelling is not an undo.** The run goes on and may be charged.
+
+**Not supported:** `allowedDomains`, `credentials` and `session_id`. The tool no longer lists them. A call that still sends one is refused. Nothing runs and nothing is charged.
 
 ### `record_video`
 

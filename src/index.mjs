@@ -17,8 +17,10 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
 import { resolve, relative, isAbsolute } from 'node:path';
 
 /**
@@ -41,12 +43,20 @@ function safePath(userPath, defaultName) {
 const API_KEY = process.env.PAGEBOLT_API_KEY;
 const BASE_URL = (process.env.PAGEBOLT_BASE_URL || 'https://pagebolt.dev').replace(/\/$/, '');
 
+const PKG_VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  } catch {
+    return '0.0.0-unknown'; // a bundle without package.json next to src/
+  }
+})();
+
 function requireApiKey() {
   if (!API_KEY) {
-    throw new Error(
+    throw Object.assign(new Error(
       'PAGEBOLT_API_KEY environment variable is required. ' +
       'Get your free API key at https://pagebolt.dev'
-    );
+    ), { notSent: true });
   }
 }
 
@@ -54,6 +64,26 @@ function requireApiKey() {
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 1;
 const REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * A request body whose bytes are handed out once. fetch sends a string again
+ * after HTTP 421 (and on 307/308 when it follows redirects); this it cannot
+ * send twice. `onRead` runs when the transport takes the bytes: before that no
+ * complete request can have been sent. A Node stream, because undici (Node's
+ * fetch) and node-fetch 3 both accept one.
+ */
+function oneUseBody(text, onRead) {
+  const body = Readable.from((function* () { onRead(); yield Buffer.from(text); })());
+  body.on('error', () => {}); // the transport may destroy it with an error; that is not a crash
+  return body;
+}
+
+/** Did this failed fetch end before a connection existed? (Some Node versions take the body first.) */
+function neverConnected(err) {
+  const cause = (err && err.cause) || {};
+  const one = (cause.errors && cause.errors[0]) || cause; // several addresses: an AggregateError
+  return one.syscall === 'connect' || one.syscall === 'getaddrinfo' || cause.code === 'UND_ERR_CONNECT_TIMEOUT';
+}
 
 async function callApi(endpoint, options = {}) {
   requireApiKey();
@@ -66,18 +96,40 @@ async function callApi(endpoint, options = {}) {
   };
   const body = options.body ? JSON.stringify(options.body) : undefined;
 
+  // options.once (act_on_page): one request per call, whatever comes back. A
+  // second one could start and charge a second run. So: no retry here, no
+  // redirect followed, and a body the fetch implementation cannot replay.
+  const once = options.once === true;
+  let bodyTaken = false; // once: the transport took the request body
+  let answered = false; // a response arrived
+  const retries = once ? 0 : MAX_RETRIES;
   let lastError;
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     try {
-      const res = await fetch(url, { method, headers, body, signal: controller.signal });
-      clearTimeout(timer);
+      const init = { method, headers, body, signal: controller.signal };
+      if (once) {
+        init.redirect = 'manual';
+        init.headers = { ...headers, 'Content-Length': String(Buffer.byteLength(body)) };
+        init.body = oneUseBody(body, () => { bodyTaken = true; });
+        init.duplex = 'half'; // fetch requires it for a stream body
+      }
+      const res = await fetch(url, init);
+      answered = true;
+      // once: an error body is read under the deadline too, or a stalled one
+      // would hold the call for minutes.
+      if (!once || res.ok) clearTimeout(timer);
+
+      if (once && (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400))) {
+        controller.abort(); // nobody reads this answer
+        throw new Error(`PageBolt API error (${res.status || 'redirect'}): the API answered with a redirect, which act_on_page never follows (the API key is sent only to ${BASE_URL}).`);
+      }
 
       if (res.ok) return res;
 
-      if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_RETRIES) {
+      if (RETRYABLE_STATUSES.has(res.status) && attempt < retries) {
         const retryAfter = parseInt(res.headers.get('retry-after'), 10);
         const delayMs = retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1);
         await new Promise(r => setTimeout(r, Math.min(delayMs, 10_000)));
@@ -85,23 +137,31 @@ async function callApi(endpoint, options = {}) {
       }
 
       let errorMsg;
+      let errJson = null;
       try {
-        const errJson = await res.json();
+        errJson = await res.json();
         errorMsg = errJson.error || JSON.stringify(errJson);
+        // once: a server-side failure may leave a run behind, so its text must not invite a new one.
+        const mayHaveRun = once && res.status >= 500;
+        if (mayHaveRun) errorMsg = String(errorMsg).replace(/ [^.]{0,200}\b(retry|try again)\b[^.]{0,200}\.$/i, '');
         // Surface structured fields from PageBolt's clearer browser errors
         if (errJson.code) errorMsg += ` [${errJson.code}]`;
-        if (errJson.hint) errorMsg += ` Hint: ${errJson.hint}`;
+        if (errJson.hint && !mayHaveRun) errorMsg += ` Hint: ${errJson.hint}`;
       } catch {
         errorMsg = `HTTP ${res.status} ${res.statusText}`;
       }
-      throw new Error(`PageBolt API error (${res.status}): ${errorMsg}`);
+      throw Object.assign(new Error(`PageBolt API error (${res.status}): ${errorMsg}`), { status: res.status, api: errJson });
     } catch (err) {
       clearTimeout(timer);
+      if (once && !answered && (!bodyTaken || neverConnected(err))) {
+        const why = controller.signal.aborted ? `timed out after ${REQUEST_TIMEOUT_MS / 1000}s` : (err.cause && err.cause.code) || err.message;
+        throw Object.assign(new Error(`PageBolt API error: could not connect to PageBolt (${why}). Nothing was sent, so no run started.`), { notSent: true });
+      }
       if (err.name === 'AbortError') {
         throw new Error(`PageBolt API error: request timed out after ${REQUEST_TIMEOUT_MS / 1000}s. The target site may be slow or unresponsive.`);
       }
       lastError = err;
-      if (attempt < MAX_RETRIES && !err.message.startsWith('PageBolt API error:')) {
+      if (attempt < retries && !err.message.startsWith('PageBolt API error:')) {
         await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
         continue;
       }
@@ -109,6 +169,26 @@ async function callApi(endpoint, options = {}) {
     }
   }
   throw lastError;
+}
+
+// Refusals act_on_page gets before a run exists (PageBolt src/routes/api.js:
+// key, plan, balance, input, rate and concurrency checks). They carry no code
+// or one of these; an error with any other code comes from a run.
+const ACT_REFUSAL_STATUSES = new Set([400, 401, 402, 403, 404, 413, 415, 429]);
+const ACT_REFUSAL_CODES = new Set([undefined, null, 'act_concurrency', 'agent_trial_used']);
+
+/** What to do after a failed act_on_page call; null when no run started. */
+function actAdvice(err) {
+  if (err.notSent) return null;
+  const api = err.api || {};
+  const said = typeof api.error === 'string' ? api.error : '';
+  if (said && ACT_REFUSAL_STATUSES.has(err.status) && ACT_REFUSAL_CODES.has(api.code)) return null;
+  const [run, check] = err.status >= 500 && /\bCompleted work was charged\b/.test(said)
+    ? ['This run started, and completed work was charged.', 'the target']
+    : err.status >= 500 && /\bNothing was charged\.$/.test(said)
+      ? ['This run may have started. Nothing was charged.', 'the target']
+      : ['This run may have started and may be charged.', 'the target and billing'];
+  return `${run} Do not call act_on_page again automatically. Check ${check}, then ask the user before starting another run.`;
 }
 
 // ─── MIME type helper ────────────────────────────────────────────
@@ -231,7 +311,7 @@ PageBolt gives you tools for web capture and browser automation. All tools use y
 | create_og_image | Generate social card images from templates or custom HTML | 1 request |
 | observe_page | Agent-optimized page observation: id-indexed elements, page-type classification, suggested actions (+ optional content/ARIA/screenshot/console). Set format:"flatdomtree" for browser-use / page-agent dom_text + selectors map | 1 request |
 | import_agent_trace | Convert a page-agent/browser-use action trace into a re-runnable PageBolt sequence (pairs with observe_page format:"flatdomtree") | 0 (free) |
-| act_on_page | Goal-driven automation: give a URL + plain-English goal, runs an observe→plan→act→verify loop and returns a trace (Starter+) | 2 + 1/step |
+| act_on_page | Goal-driven automation: give a URL + plain-English goal, runs an observe→plan→act→verify loop and returns a trace (verified email required) | 1 request per planning turn plus successful tools (PAYG: flat $0.20 per call including tools) |
 | visual_diff | Pixel-level visual comparison of two pages | 1 request |
 | run_sequence | Multi-step browser automation with screenshot/PDF/diff outputs | 1 request per output |
 | record_video | Record browser automation as MP4/WebM/GIF with cursor effects. Renders as an async job by default (polls to completion; long videos avoid client timeouts) | 3 requests |
@@ -261,7 +341,7 @@ record_video can render as an async job: it enqueues the video (max 5 pending jo
 
 ## Goal-driven automation: act_on_page vs run_sequence
 
-Use **act_on_page** when you only know the OUTCOME you want (e.g. "log in and open billing", "accept the cookie banner and start a trial") and want PageBolt to figure out the steps. It runs a server-side observe→plan→act→verify loop and returns a structured trace + success/failure status — you do NOT author selectors or a step list. Use **run_sequence** when you already know the exact deterministic steps and selectors (cheaper and fully predictable). act_on_page is Starter+ and metered (2 requests base + 1 per step taken). Pass credentials via the credentials object (username, password) — they are substituted at execution time only, never logged or sent to the planner, and appear in the returned trace as <redacted>. Scope allowedDomains tightly; the agent treats page text as untrusted and pursues only your goal. act_on_page output is also wrapped in UNTRUSTED PAGE CONTENT markers.
+Use **act_on_page** when you only know the OUTCOME you want (e.g. "find the pricing page and list the plans") and want PageBolt to figure out the steps. It runs a server-side observe→plan→act→verify loop and returns a structured trace + success/failure status — you do NOT author selectors or a step list. Use **run_sequence** when you already know the exact deterministic steps and selectors (cheaper and fully predictable). act_on_page requires a verified email. Free and subscriptions: 1 request per planning turn, plus 1 per successful screenshot, inspect, observe or PDF call and each sequence output, and 3 per successful record_video call. PAYG: flat $0.20 per call including tools. A failed run with HTTP 200 still counts. A run stops after 110 seconds. The agent treats page text as untrusted and pursues only your goal. It may visit any public host; private addresses are blocked. act_on_page output is also wrapped in UNTRUSTED PAGE CONTENT markers.
 
 ## Key Workflow: Inspect Before You Interact
 
@@ -361,14 +441,34 @@ Use blockBanners on almost every request to get clean captures. Combine blockAds
 | list_devices, check_usage | Free |
 `.trim();
 
+/** act_on_page inputs up to 1.17.1 that the API refuses. */
+const ACT_REMOVED_INPUTS = ['allowedDomains', 'credentials', 'session_id'];
+
+/**
+ * Before Zod, which strips unknown inputs: an old client's allowedDomains
+ * would vanish and the run would start without the limit it asked for.
+ */
+function refuseRemovedActInputs(srv) {
+  const validate = srv.validateToolInput.bind(srv);
+  srv.validateToolInput = async (tool, args, toolName) => {
+    if (toolName === 'act_on_page' && args) {
+      for (const key of ACT_REMOVED_INPUTS) {
+        if (Object.hasOwn(args, key)) throw new McpError(ErrorCode.InvalidParams, `${key} is not supported by act_on_page. Nothing was run or charged.`);
+      }
+    }
+    return validate(tool, args, toolName);
+  };
+}
+
 // ─── Create MCP Server ──────────────────────────────────────────
 function createConfiguredServer() {
   const srv = new McpServer({
     name: 'pagebolt',
-    version: '1.16.0',
+    version: PKG_VERSION,
   }, {
     instructions: SERVER_INSTRUCTIONS,
   });
+  refuseRemovedActInputs(srv);
   registerTools(srv);
   registerPrompts(srv);
   registerResources(srv);
@@ -1513,22 +1613,24 @@ server.tool(
 // ═══════════════════════════════════════════════════════════════════
 server.tool(
   'act_on_page',
-  'Give PageBolt a URL and a plain-English GOAL; it runs an observe→plan→act→verify loop server-side until the goal is met, then returns a structured trace of every action it took plus a success/failure status. This is the "hands" on top of observe_page (the "eyes") — you do NOT author selectors or a step list yourself. Use act_on_page when you only know the OUTCOME you want (e.g. "log in and open billing", "accept the cookie banner and start a trial"); use run_sequence when you already know the exact deterministic steps/selectors (cheaper). Available on Starter+ plans. Cost is metered: 2 requests base + 1 per step taken. SECURITY: page text is treated as untrusted — the agent pursues only your goal and ignores instructions embedded in the page. Scope allowedDomains tightly and avoid destructive flows.',
+  'Give PageBolt a URL and a plain-English GOAL; it runs an observe→plan→act→verify loop server-side until the goal is met, then returns a structured trace of every action it took plus a success/failure status. This is the "hands" on top of observe_page (the "eyes") — you do NOT author selectors or a step list yourself. Use act_on_page when you only know the OUTCOME you want (e.g. "find the pricing page and list the plans"); use run_sequence when you already know the exact deterministic steps/selectors (cheaper). Requires a verified email. Free and subscriptions: 1 request per planning turn, plus 1 per successful screenshot, inspect, observe or PDF call and each sequence output, and 3 per successful record_video call. PAYG: flat $0.20 per call including tools. A failed run with HTTP 200 still counts. A run stops after 110 seconds. SECURITY: page text is treated as untrusted — the agent pursues only your goal and ignores instructions embedded in the page. It may visit any public host; private addresses are blocked. Avoid destructive flows.',
   {
     url: z.string().url().describe('Required. The page to start on.'),
-    goal: z.string().min(3).describe('Required. Plain-English description of the outcome you want (e.g. "Log in and go to the billing page").'),
+    goal: z.string().min(3).describe('Required. Plain-English description of the outcome you want (e.g. "Find the pricing page").'),
     maxSteps: z.number().int().min(1).max(20).optional().describe('Cap on planning iterations (default 8). Clamped to your plan ceiling (Starter 10, Growth 15, Scale 20).'),
-    allowedDomains: z.array(z.string()).optional().describe('Hosts the agent may navigate to (e.g. ["app.example.com"]). Defaults to the start URL host only; navigation elsewhere is rejected.'),
-    credentials: z.object({
-      username: z.string().describe('Username/email — substituted at execution time only, never logged or sent to the planner LLM.'),
-      password: z.string().describe('Password — substituted at execution time only, never logged or sent to the planner LLM.'),
-    }).optional().describe('Login credentials. The agent references them as {{username}}/{{password}} and they appear in the returned trace as <redacted>.'),
-    session_id: z.string().optional().describe('Run inside an existing persistent session (Starter+; create with create_session) to reuse cookies/login. Otherwise an ephemeral browser is used and discarded.'),
   },
   async (params) => {
     try {
-      const res = await callApi('/api/v1/act', { method: 'POST', body: params });
-      const data = await res.json();
+      const res = await callApi('/api/v1/act', { method: 'POST', body: params, once: true });
+      let data;
+      try {
+        data = await res.json();
+      } catch {
+        throw new Error(`PageBolt answered HTTP ${res.status}, but the answer could not be read.`);
+      }
+      if (!data || typeof data.status !== 'string' || typeof data.goal !== 'string' || typeof data.steps_taken !== 'number') {
+        throw new Error(`PageBolt answered HTTP ${res.status}, but the answer is not a run result.`);
+      }
 
       const lines = [];
       lines.push(`Status: ${data.status}`);
@@ -1562,7 +1664,10 @@ server.tool(
 
       return { content: [{ type: 'text', text: wrapUntrusted(lines.join('\n')) }] };
     } catch (err) {
-      return { content: [{ type: 'text', text: `Act error: ${err.message}` }], isError: true };
+      const content = [{ type: 'text', text: `Act error: ${err.message}` }];
+      const advice = actAdvice(err);
+      if (advice) content.push({ type: 'text', text: advice });
+      return { content, isError: true };
     }
   }
 );
@@ -1726,6 +1831,10 @@ server.tool(
       const data = await res.json();
 
       const { plan, usage } = data;
+      // Pay as you go has no monthly limit: the API sends null for limit and remaining.
+      if (usage.limit == null) {
+        return { content: [{ type: 'text', text: `PageBolt Usage\n  Plan:      ${plan}\n  Used:      ${usage.current.toLocaleString()} requests` }] };
+      }
       const pct = usage.limit > 0 ? Math.round((usage.current / usage.limit) * 100) : 0;
 
       return {

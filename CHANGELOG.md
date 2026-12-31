@@ -5,6 +5,20 @@ All notable changes to the PageBolt MCP server are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.2]
+
+### Fixed
+
+- **`act_on_page` sends at most one request per call.** Before, it was sent again after a 4xx or 5xx answer, a broken connection, a 307 or 308 redirect or HTTP 421. Each extra request could start and charge a second run. Redirects are now refused. Other tools are unchanged.
+- **`act_on_page` errors say what to do.** What the API said about the charge stays first. If a run may have started, a second text says so and asks to check with the user before starting another one. An answer that is not a run result is now an error.
+- **`act_on_page` price and limits**: 1 request per planning turn plus successful tools (pay as you go: $0.20 per call), a verified email, and at most 110 seconds. The earlier text gave the wrong price and said Starter+.
+- **`check_usage` on pay as you go** shows the request count. Before, it failed because there is no monthly limit.
+- The server reports its real version when a client connects.
+
+### Removed
+
+- **`allowedDomains`, `credentials` and `session_id` from `act_on_page`.** The API refuses them. A call that still sends one gets an error, and no request is sent.
+
 ## [1.17.1]
 
 ### Changed
