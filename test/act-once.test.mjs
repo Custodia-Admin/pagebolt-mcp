@@ -1,53 +1,54 @@
-// act_on_page in 1.17.2: one request per call, and an honest answer about the
-// run after an error. Real server process, real HTTP (wire counts: act-wire).
+// act_on_page in 1.17.2: one request per call. After an error: the API's own
+// message, then always the same sentence. Real server process, real HTTP (wire
+// counts: act-wire).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { withStdioServer } from './helpers/stdio-client.mjs';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { SERVER_ENTRY, startStubApi, withStdioServer } from './helpers/stdio-client.mjs';
 
 const ARGS = { url: 'https://example.com', goal: 'Find pricing' };
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-const tail = (check) => ` Do not call act_on_page again automatically. Check ${check}, then ask the user before starting another run.`;
-const UNKNOWN = `This run may have started and may be charged.${tail('the target and billing')}`;
-const CHARGED = `This run started, and completed work was charged.${tail('the target')}`;
-const FREE = `This run may have started. Nothing was charged.${tail('the target')}`;
+const AFTER = 'Do not call act_on_page again automatically. If the message above does not say what was charged, the run may have started and may be charged: check the target and your usage, then ask the user.';
+const UNREADABLE = 'PageBolt answered HTTP 200, but the answer could not be read.';
 const json = (status, body, headers = {}) => (_req, res) => {
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(JSON.stringify(body));
 };
+const html = (status) => (_req, res) => { res.writeHead(status, { 'content-type': 'text/html' }); res.end('<h1>Gateway</h1>'); };
+const api = (status, error, more = {}) => [json(status, { error, ...more }), `PageBolt API error (${status}): ${error}${more.code ? ` [${more.code}]` : ''}${more.hint ? ` Hint: ${more.hint}` : ''}`];
 
 const TIMEOUT = 'The run took longer than 110 seconds. It was stopped.';
-const html = (status) => (_req, res) => { res.writeHead(status, { 'content-type': 'text/html' }); res.end('<h1>Gateway</h1>'); };
-// [name, answer, the API's own words (first item), what follows; null = nothing about a run]
-const ANSWERS = [
-  ['504, charged', json(504, { error: `${TIMEOUT} Completed work was charged, including the current model turn.`, code: 'request_timeout' }), /\(504\): .*Completed work was charged, including the current model turn\./, CHARGED],
-  ['504, refunded', json(504, { error: `${TIMEOUT} Nothing was charged.`, code: 'request_timeout' }), /\(504\): .*Nothing was charged\./, FREE],
-  ['504, charge not known', json(504, { error: `${TIMEOUT} Check your usage for the final charge.`, code: 'request_timeout' }), /\(504\): .*final charge\./, UNKNOWN],
-  ['504 from a proxy', html(504), /\(504\): HTTP 504/, UNKNOWN],
-  ['503 restart, refunded', json(503, { error: 'The server is restarting. Nothing was charged.' }, { 'retry-after': '1' }), /\(503\): .*Nothing was charged\./, FREE],
-  ['503 restart, no refund stated', json(503, { error: 'The server is restarting.' }), /\(503\): .*restarting\./, UNKNOWN],
-  ['502 after a lost browser', json(502, { error: 'The browser session was interrupted. This is usually transient \u2014 retry the request.', code: 'browser_session_lost' }), /\(502\): .*interrupted\./, UNKNOWN],
-  ['504 with a retry hint', json(504, { error: 'The target site timed out.', code: 'target_timeout', hint: 'Retry later or try a different URL on the same site.' }), /\(504\): .*timed out\./, UNKNOWN],
-  ['500', json(500, { error: 'boom' }), /\(500\): .*boom/, UNKNOWN],
-  ['400 from inside a run', json(400, { error: 'Could not find the requested element on the page.', code: 'selector_not_found' }), /\(400\)/, UNKNOWN],
-  ['429 from a proxy', html(429), /\(429\)/, UNKNOWN],
-  ['200 with another shape', json(200, { unexpected: true }), /answered HTTP 200, but the answer is not a run result\./, UNKNOWN],
-  ['200 with an array', json(200, []), /not a run result/, UNKNOWN],
-  ['200 with null', json(200, null), /not a run result/, UNKNOWN],
-  ['200 without a goal', json(200, { status: 'succeeded', steps_taken: 1 }), /not a run result/, UNKNOWN],
-  ['200 with a broken item in it', json(200, { status: 'succeeded', goal: 'g', steps_taken: 1, trace: [null] }), /./, UNKNOWN],
-  ['200 that is not JSON', html(200), /answered HTTP 200, but the answer could not be read\./, UNKNOWN],
-  ['200 that breaks off', (_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"status":"succ'); setTimeout(() => res.socket.destroy(), 30); }, /could not be read/, UNKNOWN],
-  ['204', (_req, res) => { res.writeHead(204); res.end(); }, /answered HTTP 204/, UNKNOWN],
-  // Refused before a run: no word about one.
-  ['400', json(400, { error: 'maxSteps must be a positive safe integer in the JSON body.', type: 'validation_error' }), /\(400\)/, null],
-  ['401', json(401, { error: 'Invalid API key.' }), /\(401\)/, null],
-  ['402', json(402, { error: 'Insufficient PAYG balance.' }), /\(402\)/, null],
-  ['402, free sessions used', json(402, { error: "You've used all 3.", code: 'agent_trial_used' }), /\(402\)/, null],
-  ['403', json(403, { error: 'Verify your email.' }), /\(403\)/, null],
-  ['429', json(429, { error: 'Rate limit exceeded.', limit: 60, retryAfterMs: 1000 }), /\(429\)/, null],
-  ['429, too many runs', json(429, { code: 'act_concurrency', error: 'Your account can have 1 Act run at a time. Wait for a run to finish and try again. Nothing was charged.' }), /\(429\).*Wait for a run to finish/, null],
-];
+// name: [answer, the whole first text after "Act error: "]
+const ERRORS = {
+  '504, charged': api(504, `${TIMEOUT} Completed work was charged, including the current model turn.`, { code: 'request_timeout' }),
+  '504, refunded': api(504, `${TIMEOUT} Nothing was charged.`, { code: 'request_timeout' }),
+  '504, charge not known': api(504, `${TIMEOUT} Check your usage for the final charge.`, { code: 'request_timeout' }),
+  '504, charge and a retry hint': api(504, 'Completed work was charged. Try again in a minute. Contact support if this continues.', { hint: 'Retry later.' }),
+  '503, about two runs': api(503, 'Completed work was charged on the previous run. For this request: Nothing was charged.'),
+  '504, negated': api(504, 'We could not confirm whether Completed work was charged.'),
+  '502, lost browser': api(502, 'The browser session was interrupted. This is usually transient \u2014 retry the request.', { code: 'browser_session_lost' }),
+  '400': api(400, 'maxSteps must be a positive safe integer in the JSON body.', { type: 'validation_error' }),
+  '400 from a proxy': api(400, 'Failed to decode upstream response'),
+  '401': api(401, 'Invalid API key.'),
+  '402, free sessions used': api(402, "You've used all 3.", { code: 'agent_trial_used' }),
+  '403': api(403, 'Verify your email.', { hint: 'Verify your email in the dashboard.' }),
+  '429, too many runs': api(429, 'Wait for a run to finish and try again. Nothing was charged.', { code: 'act_concurrency' }),
+  '429 from a proxy': api(429, 'Exceeded response bandwidth after forwarding the request.'),
+  '504 page': [html(504), 'PageBolt API error (504): HTTP 504 Gateway Timeout'],
+  '500, error is an object': [json(500, { error: { message: 'boom' }, code: 'x' }), 'PageBolt API error (500): {"error":{"message":"boom"},"code":"x"}'],
+  '500, code and hint are objects': [json(500, { error: 'boom', code: {}, hint: ['x'] }), 'PageBolt API error (500): {"error":"boom","code":{},"hint":["x"]}'],
+  '200, not JSON': [html(200), UNREADABLE],
+  '200, breaks off': [(_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"status":"succ'); setTimeout(() => res.socket.destroy(), 30); }, UNREADABLE],
+  '204': [(_req, res) => { res.writeHead(204); res.end(); }, UNREADABLE.replace('200', '204')],
+};
+const run = { status: 'succeeded', steps_taken: 1 };
+for (const bad of [null, [], 'x', { unexpected: true }, { steps_taken: 1 }, { status: 'succeeded' },
+  ...['', ' ', 1, {}, null].map((status) => ({ ...run, status })),
+  ...[-1, 1.5, '1', {}, null].map((steps) => ({ ...run, steps_taken: steps }))]) {
+  ERRORS[`200, ${JSON.stringify(bad)}`] = [json(200, bad), UNREADABLE];
+}
 
 const texts = (r) => r.content.map((c) => c.text);
 /** One tool call against a real API stand-in: { r, sent } */
@@ -60,16 +61,12 @@ async function call(answer, name, args, env = {}) {
   return out;
 }
 
-for (const [label, answer, said, advice] of ANSWERS) {
-  test(`act: HTTP ${label}: one request, the facts first, then what to do`, async () => {
+for (const [label, [answer, said]] of Object.entries(ERRORS)) {
+  test(`act: HTTP ${label}: one request, the message unchanged, then the fixed sentence`, async () => {
     const { r, sent } = await call(answer, 'act_on_page', ARGS);
     assert.deepEqual(sent, ['POST /api/v1/act']);
     assert.equal(r.isError, true);
-    const [first, ...rest] = texts(r);
-    assert.match(first, /^Act error: /);
-    assert.match(first, said);
-    assert.deepEqual(rest, advice === null ? [] : [advice]);
-    if (!label.startsWith('429')) assert.doesNotMatch(texts(r).join(), /undefined|try again|retry|in a minute/i);
+    assert.deepEqual(texts(r), [`Act error: ${said}`, AFTER]);
   });
 }
 
@@ -78,22 +75,69 @@ test('act: no answer before the 120 s deadline, or an error body that stalls', a
   const env = { NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(fast)}` };
   const hang = await call(() => {}, 'act_on_page', ARGS, env);
   assert.deepEqual(hang.sent, ['POST /api/v1/act']);
-  assert.deepEqual(texts(hang.r), ['Act error: PageBolt API error: request timed out after 120s. The target site may be slow or unresponsive.', UNKNOWN]);
+  assert.deepEqual(texts(hang.r), ['Act error: PageBolt API error: request timed out after 120s. The target site may be slow or unresponsive.', AFTER]);
   const stall = await call((_req, res) => { res.writeHead(503, { 'content-type': 'application/json' }); res.write('{'); }, 'act_on_page', ARGS, env);
-  assert.deepEqual(texts(stall.r), ['Act error: PageBolt API error (503): HTTP 503 Service Unavailable', UNKNOWN]);
+  assert.deepEqual(texts(stall.r), ['Act error: PageBolt API error (503): HTTP 503 Service Unavailable', AFTER]);
 });
 
-test('act: nothing sent (no key, nothing listening) says nothing about a run', async () => {
+test('act: without a key nothing is sent, and the message stays plain', async () => {
   const noKey = await call(json(200, {}), 'act_on_page', ARGS, { PAGEBOLT_API_KEY: '' });
   assert.deepEqual(noKey.sent, []);
   assert.deepEqual(texts(noKey.r), ['Act error: PAGEBOLT_API_KEY environment variable is required. Get your free API key at https://pagebolt.dev']);
-  const { createServer } = await import('node:net');
-  const probe = createServer();
-  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const { port } = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-  const down = await call(json(200, {}), 'act_on_page', ARGS, { PAGEBOLT_BASE_URL: `http://127.0.0.1:${port}` });
-  assert.deepEqual(texts(down.r), ['Act error: PageBolt API error: could not connect to PageBolt (ECONNREFUSED). Nothing was sent, so no run started.']);
+});
+
+test('act: a long error reaches the SDK client, which reads 10 MB per message', { timeout: 120_000 }, async () => {
+  const MAX = 10 * 1024 * 1024;
+  const PREFIX = 'Act error: PageBolt API error (500): ';
+  let error;
+  const stub = await startStubApi((req, res) => json(500, { error })(req, res));
+  const client = new Client({ name: 'boundary', version: '1' });
+  const problems = [];
+  client.onerror = (e) => problems.push(String(e).slice(0, 120));
+  try {
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER_ENTRY], env: { PAGEBOLT_API_KEY: 'k', PAGEBOLT_BASE_URL: stub.url } }));
+    for (const [char, count, whole, items] of [
+      ['x', 1_000_000, true, 2],
+      ['x', MAX - 200, true, 1], // 1.17.1 delivered this one; the sentence does not fit
+      ['"', MAX / 2 - 200, true, 1], // two bytes each once escaped
+      ['\u20ac', Math.floor(MAX / 3) - 200, true, 1], // three bytes each
+      ['x', MAX, false, 2], // here 1.17.1 lost the connection: cut, then the sentence
+      ['\u0001', MAX / 4, false, 2], // six bytes each once escaped
+    ]) {
+      error = char.repeat(count);
+      stub.requests.length = 0;
+      const r = await client.callTool({ name: 'act_on_page', arguments: ARGS });
+      assert.equal(stub.requests.length, 1);
+      assert.equal(r.isError, true);
+      assert.equal(r.content.length, items, `${count} characters`);
+      assert.equal(r.content[0].text === PREFIX + error, whole);
+      assert.ok(r.content[0].text.startsWith(PREFIX + error.slice(0, 900_000)));
+      if (items === 2) assert.equal(r.content[1].text, AFTER);
+      await client.ping();
+    }
+    assert.deepEqual(problems, []);
+  } finally {
+    await client.close();
+    await stub.close();
+  }
+});
+
+test('act: a result shows only fields of the right type', async () => {
+  const shown = async (body) => {
+    const { r } = await call(json(200, body), 'act_on_page', ARGS);
+    assert.ok(!r.isError);
+    return r.content[0].text.split('----- BEGIN UNTRUSTED PAGE CONTENT -----\n')[1].split('\n----- END')[0].split('\n');
+  };
+  const base = ['Status: succeeded', 'Steps taken: 1'];
+  const usage = { turns: 2, toolCalls: 1, inputTokens: 77, outputTokens: 22, requestsCharged: 3, act_cost: 3, remaining: 90 };
+  assert.deepEqual(await shown({ ...run, goal: 'g', summary: 'Done.', events: [{}], usage }),
+    ['Status: succeeded', 'Goal: g', 'Steps taken: 1', 'Summary: Done.', 'Usage: 2 planner calls, 77/22 tokens, 3 requests used, 90 remaining.']);
+  assert.equal((await shown({ ...run, usage: { ...usage, remaining: null } })).at(-1), 'Usage: 2 planner calls, 77/22 tokens, 3 requests used.');
+  assert.equal((await shown({ ...run, usage: { ...usage, turns: 0, act_cost: 0, remaining: 0 } })).at(-1), 'Usage: 0 planner calls, 77/22 tokens, 0 requests used, 0 remaining.');
+  assert.equal((await shown({ ...run, usage: { ...usage, turns: {}, outputTokens: null } })).at(-1), 'Usage: 3 requests used, 90 remaining.');
+  assert.deepEqual(await shown({ ...run, steps_taken: 0, status: 'failed' }), ['Status: failed', 'Steps taken: 0']);
+  for (const wrong of [{}, [], 7, null, 'x']) assert.deepEqual(await shown({ ...run, usage: wrong }), base);
+  for (const wrong of [{}, [], 7, null, '']) assert.deepEqual(await shown({ ...run, goal: wrong, summary: wrong }), base);
 });
 
 test('act: inputs the API refuses are not offered, and refused before anything is sent', async () => {
@@ -113,7 +157,7 @@ test('act: inputs the API refuses are not offered, and refused before anything i
   });
 });
 
-test('act: price, 110 seconds, and no trace of the old terms', async () => {
+test('act: the texts say price, 110 seconds and a summary, and none of the old terms', async () => {
   await withStdioServer(json(200, {}), async (srv) => {
     const act = (await srv.request('tools/list', {})).result.tools.find((t) => t.name === 'act_on_page');
     const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8').split('### `act_on_page`')[1].split('\n### ')[0];
@@ -122,14 +166,17 @@ test('act: price, 110 seconds, and no trace of the old terms', async () => {
       assert.match(text, /1 request per planning turn/);
       assert.match(text, /\$0\.20 per call including tools/);
       assert.match(text, /110 seconds/);
-      assert.doesNotMatch(text, /2 requests base|1 per step|2 \+ 1\/step/);
+      assert.match(text, /A new call can start another run; it is not a status check\./);
+      assert.doesNotMatch(text, /2 requests base|1 per step|2 \+ 1\/step|structured (\*\*)?trace|returns a trace|always starts/);
     }
     assert.doesNotMatch(act.description + instructions, /allowedDomains|credentials object/);
   });
 });
 
-test('initialize reports the package version, the same as server.json and the lock file', async () => {
-  await withStdioServer(json(200, {}), async (srv) => {
+test('initialize and the user agent report the package version, the same as server.json and the lock file', async () => {
+  await withStdioServer(json(200, { devices: [] }), async (srv, stub) => {
+    await srv.request('tools/call', { name: 'list_devices', arguments: {} });
+    assert.equal(stub.requests[0].headers['user-agent'], `pagebolt-mcp/${VERSION}`);
     assert.equal(srv.messages.find((m) => m.id === 'init').result.serverInfo.version, VERSION);
   });
   const read = (f) => JSON.parse(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));

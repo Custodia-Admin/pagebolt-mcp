@@ -9,7 +9,7 @@ import { spawnServer } from './helpers/stdio-client.mjs';
 
 const ARGS = { url: 'https://example.com', goal: 'Find pricing' };
 const OK = { status: 'succeeded', goal: ARGS.goal, steps_taken: 1, summary: 'Done.' };
-const UNKNOWN = 'This run may have started and may be charged. Do not call act_on_page again automatically. Check the target and billing, then ask the user before starting another run.';
+const AFTER = 'Do not call act_on_page again automatically. If the message above does not say what was charged, the run may have started and may be charged: check the target and your usage, then ask the user.';
 
 const json = (res, status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
 const redirect = (status, where, always) => (_req, res, n, other) => {
@@ -79,21 +79,6 @@ const MODES = {
     } finally { await srv.close(); }
   },
 };
-const { createPageboltServer } = await import('../src/server.mjs').catch(() => ({}));
-if (createPageboltServer) {
-  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
-  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
-  const hosted = (fetch) => async (origin, fn) => {
-    const server = createPageboltServer({ apiKey: 'k', baseUrl: origin, mode: 'hosted', fetch });
-    const [ct, st] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: 't', version: '0' });
-    await Promise.all([server.connect(st), client.connect(ct)]);
-    try { await fn((args) => client.callTool({ name: 'act_on_page', arguments: args })); } finally { await client.close(); await server.close(); }
-  };
-  MODES.hosted = hosted(undefined);
-  // The sidecar (pagebolt mcp-hosted/src/upstream.mjs) hands over its own fetch: same init, headers rebuilt.
-  MODES['hosted, through the sidecar fetch'] = hosted((url, init) => fetch(String(url), { ...init, headers: new Headers(init.headers), redirect: 'manual', signal: AbortSignal.any ? AbortSignal.any([init.signal]) : init.signal }));
-}
 
 for (const [mode, open] of Object.entries(MODES)) {
   test(`${mode}: at most one complete Act POST per call`, { timeout: 120_000 }, async (t) => {
@@ -107,7 +92,7 @@ for (const [mode, open] of Object.entries(MODES)) {
           assert.equal(api.seen.filter((e) => e.complete).length, bodies, 'complete bodies');
           if (bodies) assert.deepEqual(JSON.parse(api.seen[0].body), ARGS);
           assert.equal(r.isError, true, JSON.stringify(r));
-          assert.equal(r.content.at(-1).text, UNKNOWN);
+          assert.equal(r.content.at(-1).text, AFTER);
           assert.equal(r.content.length, 2);
           if (/^30\d /.test(name)) assert.match(r.content[0].text, /^Act error: PageBolt API error \(30\d\): the API answered with a redirect, which act_on_page never follows/);
         });
@@ -116,7 +101,7 @@ for (const [mode, open] of Object.entries(MODES)) {
         Object.assign(api, { answer: (req) => req.once('data', () => req.socket.destroy()), onHeaders: true, seen: [] });
         const r = await call({ ...ARGS, goal: 'x'.repeat(900_000) });
         assert.deepEqual(api.seen.map((e) => e.method), ['POST']);
-        assert.equal(r.content.at(-1).text, UNKNOWN);
+        assert.equal(r.content.at(-1).text, AFTER);
       });
       await t.test('a kept connection dropped on the next call, then a new call succeeds', async () => {
         const good = { answer: (_req, res) => json(res, 200, OK), onHeaders: false };

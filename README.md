@@ -220,7 +220,7 @@ Convert a page-agent / browser-use **action trace** into a re-runnable PageBolt 
 
 ### `act_on_page`
 
-Goal-driven automation. Give it a URL and a plain-English **goal**; PageBolt runs an **observe → plan → act → verify** loop server-side until the goal is met, then returns a structured **trace** of every action plus a success/failure status. You do **not** author selectors or a step list — this is the "hands" on top of `observe_page` (the "eyes").
+Goal-driven automation. Give it a URL and a plain-English **goal**; PageBolt runs an **observe → plan → act → verify** loop server-side and returns a **summary**: the status, the number of tool calls, a short text and the usage. It does not list each action. You do **not** author selectors or a step list — this is the "hands" on top of `observe_page` (the "eyes").
 
 **Key parameters:**
 - `url` — the page to start on (required)
@@ -243,9 +243,9 @@ Pay as you go (PAYG): $0.20 per call including tools. A failed run with HTTP 200
 
 **One request per call:** a call sends at most one request to pagebolt.dev. It is not repeated after an error or a lost connection, and redirects are refused.
 
-**After an error:** unless the message says the call was refused or not sent, the run may have started and may be charged. Do not call it again automatically. Check the target site and your billing first. A new call always starts a new run. It does not show the status of the last one.
+**After an error:** you see the API's own message. Do not call `act_on_page` again automatically. If the message does not say what was charged, the run may have started and may be charged: check the target and your usage, then ask the user. A new call can start another run; it is not a status check.
 
-**Cancelling is not an undo.** The run goes on and may be charged.
+**Cancelling is not an undo.** The run may go on and may be charged.
 
 **Not supported:** `allowedDomains`, `credentials` and `session_id`. The tool no longer lists them. A call that still sends one is refused. Nothing runs and nothing is charged.
 
