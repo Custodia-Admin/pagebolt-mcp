@@ -228,7 +228,7 @@ Convert a page-agent / browser-use **action trace** into a re-runnable pagebolt.
 
 ### `act_on_page`
 
-Give the agent a URL and a goal. It chooses the tools and may stop before it reaches the goal. Check the summary, events and artifact details. The status is `succeeded` or `failed`. The response also reports tool calls, duration and usage.
+Give the agent a URL and a goal. It chooses the tools and may stop before it reaches the goal. The result gives the status (`succeeded` or `failed`), the number of tool calls, a summary and token and request usage. It does not include the pictures or files the agent made. The [API](https://pagebolt.dev/docs) returns those, with an event log and the duration.
 
 **Key parameters:**
 - `url` — the page to start on (required)
@@ -249,7 +249,7 @@ Pay as you go (PAYG): $0.20 per call including tools. A failed run with HTTP 200
 
 **Tip:** The agent may visit any public host. Private addresses are blocked. The HTTP request times out after 35 seconds. Avoid destructive actions.
 
-**Not supported:** `allowedDomains`, `credentials` and `session_id`. Versions 1.17.1 and 1.18.0 still list them, but the API refuses a request that contains one. Nothing runs and nothing is charged.
+**Not supported:** `allowedDomains`, `credentials` and `session_id`. Versions 1.17.1 and 1.18.0 still list some of them, but a request that contains one is refused. Nothing runs and nothing is charged.
 
 ### `record_video`
 
