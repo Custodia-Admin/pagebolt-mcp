@@ -5,6 +5,18 @@ All notable changes to the PageBolt MCP server are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.18.1] - 2026-12-31
+
+Published to npm as `next`; `latest` remains 1.17.1.
+
+### Fixed
+
+- **Hosted `act_on_page`** waits 115 seconds for the PageBolt API instead of 40, so runs up to the API's 110-second limit return their answer.
+
+### Changed
+
+- **`act_on_page` description**: 1 request per planning turn plus successful tools (pay as you go: $0.20 per call), and a verified email is required. The earlier text gave the wrong price and said Starter+.
+
 ## [1.18.0] - 2026-12-18
 
 Connect to `https://mcp.pagebolt.dev/mcp` over Streamable HTTP with your existing PageBolt API key as a Bearer token. No local install or OAuth is needed. See the [README](README.md) for Cursor setup and the [PageBolt docs](https://pagebolt.dev/docs) for the full reference.

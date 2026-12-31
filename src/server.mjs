@@ -120,7 +120,7 @@ function apiErrorGuidance(err, baseUrl, hosted = false) {
     return `${GUIDANCE_PREFIX}the account has no requests or pay-as-you-go balance left for this call (HTTP 402). Upgrade or top up at ${billing}; check_usage shows what is left.`;
   }
   if (s === 403) {
-    return `${GUIDANCE_PREFIX}this account's plan or key scope does not include this feature (HTTP 403). Check the plan requirement in the tool description (e.g. Starter+ for sessions, act_on_page, webm/gif video), verify the account email in the dashboard, or upgrade at ${billing}.`;
+    return `${GUIDANCE_PREFIX}this account's plan or key scope does not include this feature (HTTP 403). Check the plan requirement in the tool description (e.g. Starter+ for sessions and webm/gif video), verify the account email in the dashboard, or upgrade at ${billing}.`;
   }
   if (s === 429) {
     const header = typeof err.retryAfterHeader === 'string' ? parseInt(err.retryAfterHeader, 10) : NaN;
@@ -293,11 +293,11 @@ PageBolt runs web capture and browser automation in its cloud browser. The API k
 
 ## Which tool
 - See a page: take_screenshot (image), observe_page (compact agent view: id-indexed elements, page type, suggested actions; optional content, ARIA tree, screenshot, console), inspect_page (full raw inventory of elements, headings, forms, links, images with selectors).
-- Act: run_sequence when you know the exact steps and selectors (cheaper, deterministic); act_on_page when you only know the outcome, e.g. "log in and open billing" (Starter+).
+- Act: run_sequence when you know the exact steps and selectors (cheaper, deterministic); act_on_page when you only know the outcome, e.g. "log in and open billing" (verified email required).
 - Record: record_video. Compare: visual_diff, or a "diff" step in run_sequence after interactions. Documents: generate_pdf, create_og_image.
 - Reuse: export_sequence (editable JSON / Saved Automations), import_agent_trace (browser-use / page-agent trace to sequence).
 - State across calls: create_session (Starter+), pass session_id, destroy_session when done.
-- Cost per call: 1 request for take_screenshot, generate_pdf, create_og_image, inspect_page, observe_page, visual_diff; run_sequence 1 per output; record_video 3; act_on_page 2 + 1 per step. Free: list_devices, check_usage, list_jobs, get_job, sessions, export_sequence, import_agent_trace, list_elevenlabs_voices.
+- Cost per call: 1 request for take_screenshot, generate_pdf, create_og_image, inspect_page, observe_page, visual_diff; run_sequence 1 per output; record_video 3; act_on_page 1 request per planning turn plus successful tools (PAYG: flat $0.20 per call including tools). Free: list_devices, check_usage, list_jobs, get_job, sessions, export_sequence, import_agent_trace, list_elevenlabs_voices.
 
 ## Inspect before you interact
 Get selectors from inspect_page or observe_page before writing run_sequence or record_video steps. Never guess ("#submit" when the page has "#submitBtn").
@@ -2336,7 +2336,7 @@ server.tool(
 // ═══════════════════════════════════════════════════════════════════
 server.tool(
   'act_on_page',
-  'Give a URL and a plain-English GOAL; PageBolt runs an observe-plan-act-verify loop server-side until the goal is met and returns every action it took plus a success/failure status. No selectors or step list from you. Use it when you only know the outcome ("log in and open billing", "accept the cookie banner and start a trial"); use run_sequence when you know the exact steps (cheaper, deterministic). Starter+. Costs 2 requests + 1 per step taken. Page text is treated as untrusted: the agent pursues only your goal. Scope allowedDomains tightly and avoid destructive flows.',
+  'Give a URL and a plain-English GOAL; PageBolt runs an observe-plan-act-verify loop server-side until the goal is met and returns every action it took plus a success/failure status. No selectors or step list from you. Use it when you only know the outcome ("log in and open billing", "accept the cookie banner and start a trial"); use run_sequence when you know the exact steps (cheaper, deterministic). Requires a verified email. Free and subscriptions: 1 request per planning turn, plus 1 per successful screenshot, inspect, observe or PDF call and each sequence output, and 3 per successful record_video call. PAYG: flat $0.20 per call including tools. A failed run with HTTP 200 still counts. Page text is treated as untrusted: the agent pursues only your goal. Scope allowedDomains tightly and avoid destructive flows.',
   {
     url: z.string().url().describe('Required. The page to start on.'),
     goal: z.string().min(3).describe('Required. Plain-English description of the outcome you want (e.g. "Log in and go to the billing page").'),

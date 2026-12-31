@@ -11,13 +11,13 @@ setTestEnv();
 const FACTS = [
   // costs
   [/record_video 3|Costs 3 API requests/, 'video costs 3 requests'],
-  [/act_on_page 2 \+ 1 per step|Costs 2 requests \+ 1 per step/, 'act_on_page metering'],
+  [/act_on_page 1 request per planning turn plus successful tools \(PAYG: flat \$0\.20 per call including tools\)/, 'act_on_page metering'],
   [/run_sequence 1 per output|Each output counts as 1 API request/, 'sequence cost per output'],
   [/import_agent_trace[^.]*Free|Free \(no request quota\)/, 'import_agent_trace is free'],
   [/list_devices, check_usage/, 'free lookups'],
   // plan gates
   [/create_session \(Starter\+\)|Open a persistent browser page \(Starter\+\)/, 'sessions are Starter+'],
-  [/act_on_page[^.]*Starter\+|Starter\+\. Costs 2 requests/, 'act_on_page is Starter+'],
+  [/act_on_page[^\n]*verified email/, 'act_on_page requires a verified email'],
   [/webm\/gif require Starter\+/, 'webm/gif Starter+'],
   [/Growth plan\+|Growth\+/, 'custom OG HTML Growth+'],
   // workflow guidance

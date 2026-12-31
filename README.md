@@ -52,7 +52,7 @@ If Cursor gets HTTP 401 from the hosted server, check that Cursor inherited `PAG
 
 Use stdio if your client launches a command, or if you need local file output or persistent browser sessions (Hobby or higher, excluding Pay As You Go). The MCP server runs locally; pagebolt.dev still runs the browser remotely.
 
-`npx -y pagebolt-mcp` follows npm’s `latest` tag (1.17.1 on December 31, 2026). Version 1.18.0 is on `next` as of that date. To use ElevenLabs, structured output or the server factory locally, install [1.18.0](https://github.com/Custodia-Admin/pagebolt-mcp/blob/main/CHANGELOG.md) or run `npx -y pagebolt-mcp@1.18.0`. For the pinned command, replace `pagebolt-mcp` in `args` below with `pagebolt-mcp@1.18.0`. The hosted service does not use your local npm package.
+`npx -y pagebolt-mcp` follows npm’s `latest` tag (1.17.1 on December 31, 2026). Version 1.18.1 is on `next` as of that date. To use ElevenLabs, structured output or the server factory locally, install [1.18.1](https://github.com/Custodia-Admin/pagebolt-mcp/blob/main/CHANGELOG.md) or run `npx -y pagebolt-mcp@1.18.1`. For the pinned command, replace `pagebolt-mcp` in `args` below with `pagebolt-mcp@1.18.1`. The hosted service does not use your local npm package.
 
 In Claude Desktop’s `claude_desktop_config.json`, Windsurf, Cline or another stdio client, use this configuration in private settings. Replace the placeholder there, not in a shared project file. For Cursor, use `${env:PAGEBOLT_API_KEY}` as the value instead.
 
@@ -247,9 +247,9 @@ Pay as you go (PAYG): $0.20 per call including tools. A failed run with HTTP 200
 - "On https://example.com, open the link and report the page title"
 - "Find the pricing page and list the available plans"
 
-**Tip:** The agent may visit any public host. Private addresses are blocked. The HTTP request times out after 35 seconds. Avoid destructive actions.
+**Tip:** The agent may visit any public host. Private addresses are blocked. Act stops after 110 seconds. Avoid destructive actions.
 
-**Not supported:** `allowedDomains`, `credentials` and `session_id`. Versions 1.17.1 and 1.18.0 still list some of them, but a request that contains one is refused. Nothing runs and nothing is charged.
+**Not supported:** `allowedDomains`, `credentials` and `session_id`. Versions up to 1.18.1 still list some of them, but a request that contains one is refused. Nothing runs and nothing is charged.
 
 ### `record_video`
 
@@ -387,7 +387,7 @@ Use `{}` to create or list sessions. `destroy_session` requires `session_id`. Ea
 
 ### `list_elevenlabs_voices`
 
-An ElevenLabs key is required to list your voices. For narration, set `audioGuide.enabled` to `true`, `audioGuide.provider` to `elevenlabs` and provide `audioGuide.elevenlabs.voiceId` or `audioGuide.elevenlabs.voiceName`. Filter by `search`. For local use, choose version 1.18.0 rather than 1.17.1.
+An ElevenLabs key is required to list your voices. For narration, set `audioGuide.enabled` to `true`, `audioGuide.provider` to `elevenlabs` and provide `audioGuide.elevenlabs.voiceId` or `audioGuide.elevenlabs.voiceName`. Filter by `search`. For local use, choose version 1.18.1 rather than 1.17.1.
 
 ### `list_devices`
 
@@ -461,7 +461,7 @@ The full pagebolt.dev API reference as a text resource. AI agents that support M
 
 ## Protocol features
 
-This section describes **stdio in `pagebolt-mcp@1.18.0`**. For the hosted service, see [Quick Start](#quick-start).
+This section describes **stdio in `pagebolt-mcp@1.18.1`**. For the hosted service, see [Quick Start](#quick-start).
 
 Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `registerResource`), keeping the SDK 1.26 protocol behaviour that 1.17.1 was written against where newer SDKs changed it (**Validation errors** below). The compatibility comparison covers published 1.17.1 (commit eeeccbb) and a later development commit (31fb519) that added `list_elevenlabs_voices` and ElevenLabs narration. Those features are not in 1.17.1. Except for the changes below, tool names, parameters, defaults, the requests sent to pagebolt.dev (including 1.17.1's retries and fallbacks), timing (one 120 s deadline per request, up to the response headers) and message sizes (stdio messages of any size are read) are those of 1.17.1, and a successful call's `content` is byte-identical. What changed for existing callers: an error result can carry one extra trailing text item (**Actionable errors** below), a cancelled call now stops (**Cancellation**), async `record_video` never starts a synchronous render after a direct 2xx or any final 202 (**No resubmission after acceptance**), the tool descriptions and server instructions were rewritten (`tools/list` is about 1.7 KB larger), the server reports its real version, and the `user-agent` sent to pagebolt.dev carries that version. If your 1.17.1 install resolved SDK 1.32 or later, calls without `arguments` and prompt validation errors also behave as with SDK 1.26 again (**Validation errors**). Everything else below is additive.
 
@@ -495,7 +495,7 @@ Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `regis
 
 ## Configuration
 
-These environment variables configure the **local stdio server**. For ElevenLabs narration, voice listing or structured output, use `pagebolt-mcp@1.18.0`. Hosted MCP uses connection headers instead: `Authorization` for pagebolt.dev and optionally `X-ElevenLabs-Key` for ElevenLabs.
+These environment variables configure the **local stdio server**. For ElevenLabs narration, voice listing or structured output, use `pagebolt-mcp@1.18.1`. Hosted MCP uses connection headers instead: `Authorization` for pagebolt.dev and optionally `X-ElevenLabs-Key` for ElevenLabs.
 
 | Environment Variable | Required | Default | Description |
 |---------------------|----------|---------|-------------|
@@ -506,7 +506,7 @@ These environment variables configure the **local stdio server**. For ElevenLabs
 
 ### Embedding the server (`pagebolt-mcp/server`)
 
-Install `pagebolt-mcp@1.18.0` to use the factory in your own process. This is not required to connect to the hosted service.
+Install `pagebolt-mcp@1.18.1` to use the factory in your own process. This is not required to connect to the hosted service.
 
 ```js
 import { createPageboltServer } from 'pagebolt-mcp/server';
