@@ -2,11 +2,11 @@
 
 With [pagebolt.dev](https://pagebolt.dev), your AI assistant can record narrated demo videos, take screenshots, generate PDFs and inspect pages.
 
-[![A frame from the Sentinel demo with the spoken line: Clients ask for a time, and you approve it.](https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/mcp-hero.png)](https://pagebolt.dev/media/examples/mcp-sentinel.mp4)
+[![Record a narrated demo video with MCP. Sentinel example, narrated: Clients ask for a time, and you approve it.](https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/mcp-hero.png)](https://pagebolt.dev/media/examples/mcp-sentinel.mp4)
 
 ## Quick Start
 
-[Get an API key](https://pagebolt.dev/signup) and choose one connection. Both use a cloud browser.
+[Get an API key](https://pagebolt.dev/signup), verify your email and choose one cloud browser connection.
 
 **Hosted** (Streamable HTTP, no install)<br>
 `https://mcp.pagebolt.dev/mcp`<br>
@@ -14,35 +14,11 @@ Header: `Authorization: Bearer <key>`
 
 **Local** (stdio, Node.js 18+)<br>
 Set `PAGEBOLT_API_KEY` in your client’s environment.<br>
-Command: `npx -y pagebolt-mcp`
+Run `npx -y pagebolt-mcp`
 
-Ask your assistant to call `check_usage` with `{}`. It shows your plan and remaining requests without using quota. Keep your key out of chat and Git.
+[Client setup](#client-setup) · [Sample output](#sample-output) · [Tools](#tools) · [Pricing](#pricing)
 
-[Client setup](#client-setup) · [Tools](#tools) · [Prompts](#prompts) · [Pricing](#pricing)
-
-## Sample output
-
-### Narrated video
-
-[Watch the 10-second MP4 with sound](https://pagebolt.dev/media/examples/mcp-sentinel.mp4). The frame above comes from a `record_video` call for a fictional practice. The first line introduces appointment requests. The second explains where to find notes, documents and visits.
-
-### Screenshot
-
-`take_screenshot` captures the Sentinel home page with a browser frame and a midnight background. [Open the original PNG](https://pagebolt.dev/media/examples/api/screenshot.png).
-
-[![Sentinel home page with a framed browser window](https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/screenshot.png)](https://pagebolt.dev/media/examples/api/screenshot.png)
-
-### Page inspection
-
-`inspect_page` found this link on idgraph.app. Use its selector in a browser step. [See the underlying API response](https://pagebolt.dev/media/examples/api/inspect.json).
-
-![Pricing links to /pricing. Selector: nav.primary-nav > a:nth-of-type(2)](https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/inspection.png)
-
-### PDF
-
-`generate_pdf` turns invoice HTML into a document. [Open the sample PDF at reading size](https://pagebolt.dev/media/examples/api/page.pdf).
-
-<a href="https://pagebolt.dev/media/examples/api/page.pdf"><img width="448" alt="One-page sample invoice from Willow Studio" src="https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/invoice.png"></a>
+Try `check_usage` with `{}` for a quota-free plan check. Keep your key out of chat and Git.
 
 ## Client setup
 
@@ -74,7 +50,7 @@ If Cursor gets HTTP 401 from the hosted server, check that Cursor inherited `PAG
 
 ### Local in Claude Desktop and other stdio clients
 
-Use stdio if your client launches a command, or if you need local file output or persistent browser sessions (Starter+). The MCP server runs locally; pagebolt.dev still runs the browser remotely.
+Use stdio if your client launches a command, or if you need local file output or persistent browser sessions (Hobby or higher, excluding Pay As You Go). The MCP server runs locally; pagebolt.dev still runs the browser remotely.
 
 `npx -y pagebolt-mcp` follows npm's `latest` tag (1.17.1 on December 31, 2026). To use ElevenLabs, structured output or the server factory locally, install [1.18.0](https://github.com/Custodia-Admin/pagebolt-mcp/blob/main/CHANGELOG.md) or run `npx -y pagebolt-mcp@1.18.0`. For the pinned command, replace `pagebolt-mcp` in `args` below with `pagebolt-mcp@1.18.0`. The hosted service does not use your local npm package.
 
@@ -94,11 +70,37 @@ In Claude Desktop’s `claude_desktop_config.json`, Windsurf, Cline or another s
 }
 ```
 
-Captures count toward your plan. For example, “Take a screenshot of https://example.com” uses one request. See the [full pagebolt.dev docs](https://pagebolt.dev/docs).
+On a monthly quota, “Take a screenshot of https://example.com” uses one request. See the [full pagebolt.dev docs](https://pagebolt.dev/docs).
+
+## Sample output
+
+### Narrated video
+
+[Watch the 10-second MP4 with sound](https://pagebolt.dev/media/examples/mcp-sentinel.mp4). The banner shows a detail from a `record_video` call for a fictional practice. The first line introduces appointment requests. The second explains where to find notes, documents and visits.
+
+### Screenshot
+
+`take_screenshot` captures the Sentinel home page with a browser frame and a midnight background. [Open the original PNG](https://pagebolt.dev/media/examples/api/screenshot.png).
+
+[![Sentinel home page with a framed browser window](https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/screenshot.png)](https://pagebolt.dev/media/examples/api/screenshot.png)
+
+### Page inspection
+
+`inspect_page` found this link on idgraph.app. Use its selector in a browser step. [See the underlying API response](https://pagebolt.dev/media/examples/api/inspect.json).
+
+![Pricing links to /pricing. Selector: nav.primary-nav > a:nth-of-type(2)](https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/inspection.png)
+
+### PDF
+
+`generate_pdf` turns invoice HTML into a document. [Open the sample PDF at reading size](https://pagebolt.dev/media/examples/api/page.pdf).
+
+<a href="https://pagebolt.dev/media/examples/api/page.pdf"><img width="448" alt="One-page sample invoice from Willow Studio" src="https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/invoice.png"></a>
 
 ---
 
 ## Tools
+
+[Prompts](#prompts) · [Resources](#resources) · [Configuration](#configuration)
 
 ### `take_screenshot`
 
@@ -361,7 +363,9 @@ Compare two pages with `url_a` and `url_b` or HTML with `html_a` and `html_b`. U
 
 ### `create_session`, `list_sessions`, `destroy_session`
 
-Local stdio only, Starter and above. Open a persistent browser page, list sessions or close one by `session_id`. The browser still runs in the cloud.
+Local stdio only. Hobby, Starter, Growth and Scale include persistent sessions. Free and Pay As You Go do not. The browser still runs in the cloud.
+
+Use `{}` to create or list sessions. `destroy_session` requires `session_id`. Each successful session management call counts toward your request quota.
 
 ### `list_elevenlabs_voices`
 
@@ -407,13 +411,13 @@ Pre-built prompt templates for common workflows. In clients that support MCP pro
 
 Capture a screenshot of a reachable URL with sensible defaults (blocks banners, ads, chats, trackers).
 
-**Arguments:** `url` (required), `device`, `dark_mode`, `full_page`
+**Arguments:** `url` (required), `device`, `dark_mode`, `full_page`, `style_theme`
 
 ### `/record-demo`
 
 Record a demo video. The agent inspects the page first to discover selectors, then builds a video recording sequence.
 
-**Arguments:** `url` (required), `description` (required: what the demo should show), `pace`, `format`
+**Arguments:** `url` (required), `description` (required: what the demo should show), `pace`, `format`, `frame`, `background`
 
 ### `/audit-page`
 
