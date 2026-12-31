@@ -228,11 +228,28 @@ Convert a page-agent / browser-use **action trace** into a re-runnable pagebolt.
 
 ### `act_on_page`
 
-Give the hosted agent a `url` and a `goal` (both required). Use a valid web URL and at least three characters of goal text after trimming. The result includes status and step count, not a guaranteed action trace. For example: “Find the heading on https://example.com.”
+Give the agent a URL and a goal. It chooses the tools and may stop before it reaches the goal. Check the summary, events and artifact details. The status is `succeeded` or `failed`. The response also reports tool calls, duration and usage.
 
-**Important:** The current API uses only `url` and `goal`. Although the schema lists `maxSteps`, `allowedDomains`, `credentials` and (in stdio) `session_id`, the agent does not apply them. Do not send credentials or rely on domain restrictions. Use `run_sequence` for explicit steps and avoid destructive actions.
+**Key parameters:**
+- `url` — the page to start on (required)
+- `goal` — plain-English outcome you want, e.g. "Find the pricing page" (required)
+- `maxSteps` — planning rounds, not tool calls (default 8). Plan ceilings: Free and Hobby 8, Starter and PAYG 10, Growth 15, Scale 20.
 
-**Plan and cost:** Verified accounts on Free, Hobby, Starter, Growth, Scale and Pay As You Go can use the agent. Free has a monthly session cap. Quota plans count agent turns and the tools the agent uses, not a fixed fee per step. Pay As You Go charges a flat fee per call. See [pricing](https://pagebolt.dev/pricing) and the [API docs](https://pagebolt.dev/docs).
+Use `run_sequence` instead when you know the steps and selectors.
+
+**Plans and cost:** All plans require a verified email. Free includes 3 hosted agent sessions per month with tool and request limits.
+
+Free and subscriptions: 1 request per planning turn, plus 1 per successful screenshot, inspect, observe or PDF call and per sequence output, and 3 per successful record_video call.
+
+Pay as you go (PAYG): $0.20 per call including tools. A failed run with HTTP 200 still counts. Usage counts requests, not dollars.
+
+**Example prompts:**
+- "On https://example.com, open the link and report the page title"
+- "Find the pricing page and list the available plans"
+
+**Tip:** The agent may visit any public host. Private addresses are blocked. The HTTP request times out after 35 seconds. Avoid destructive actions.
+
+**Not supported:** `allowedDomains`, `credentials` and `session_id`. Versions 1.17.1 and 1.18.0 still list them, but the API refuses a request that contains one. Nothing runs and nothing is charged.
 
 ### `record_video`
 
