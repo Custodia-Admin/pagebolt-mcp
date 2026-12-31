@@ -1,47 +1,32 @@
-# PageBolt MCP Server
+# pagebolt-mcp
 
-[![npm version](https://img.shields.io/npm/v/pagebolt-mcp.svg)](https://www.npmjs.com/package/pagebolt-mcp)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![MCP](https://img.shields.io/badge/MCP-compatible-brightgreen)](https://modelcontextprotocol.io)
+With [pagebolt.dev](https://pagebolt.dev), your AI assistant can record narrated demo videos, take screenshots, generate PDFs and inspect pages.
 
-Take screenshots, generate PDFs, create OG images, inspect pages, and record demo videos directly from your AI coding assistant.
-
-[Quick Start](#quick-start) · Connect to hosted PageBolt over Streamable HTTP, or run the MCP server locally over stdio. Both use PageBolt’s cloud browser.
-
-<img width="1280" height="1279" alt="pagebolt-screenshot_1" src="https://github.com/user-attachments/assets/fd21a372-df4d-41cd-baf4-5b6dd6a9a685" />
-
----
-
-## What It Does
-
-PageBolt MCP Server connects your AI assistant to [PageBolt's web capture API](https://pagebolt.dev), giving it the ability to:
-
-- **Take screenshots** of any URL, HTML, or Markdown (30+ parameters)
-- **Generate PDFs** from URLs or HTML (invoices, reports, docs)
-- **Create OG images** for social cards using templates or custom HTML
-- **Run browser sequences** — multi-step automation (navigate, click, fill, screenshot)
-- **Record demo videos** — browser automation as MP4/WebM/GIF with cursor effects, click animations, and auto-zoom
-- **Inspect pages** — get a structured map of interactive elements with CSS selectors (use before sequences)
-- **Observe pages for agents** — compact, token-budgeted observation with an optional `flatdomtree` mode for browser-use / page-agent interop
-- **Import agent traces** — turn a browser-use / page-agent action trace into a re-runnable PageBolt sequence
-- **List device presets** — 25+ devices (iPhone, iPad, MacBook, Galaxy, etc.)
-- **Check usage & track async jobs** — monitor your API quota and long async video renders in real time
-
----
+<a href="https://pagebolt.dev/media/examples/mcp-sentinel.mp4"><img width="680" alt="Record a narrated demo video with MCP. Sentinel example, narrated: Clients ask for a time, and you approve it." src="https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/mcp-hero.png"></a>
 
 ## Quick Start
 
-### 1. Use your PageBolt API key
+[Get an API key](https://pagebolt.dev/signup), verify your email and choose a connection. Both use a cloud browser.
 
-Already have a key? Use it as is. No OAuth or separate MCP registration is required. If you need a key, [get one at PageBolt](https://pagebolt.dev). Keep the real key out of Git and chat.
+**Hosted** (Streamable HTTP, no install)<br>
+`https://mcp.pagebolt.dev/mcp`<br>
+Header: `Authorization: Bearer <key>`
 
-### 2. Choose one connection
+**Local** (stdio, Node.js 18+)<br>
+Set `PAGEBOLT_API_KEY` in your client’s environment.<br>
+Run `npx -y pagebolt-mcp`
 
-#### Hosted (Streamable HTTP)
+[Client setup](#client-setup) · [Sample output](#sample-output) · [Tools](#tools) · [Pricing](#pricing)
 
-Connect to `https://mcp.pagebolt.dev/mcp` with the HTTP header `Authorization: Bearer <your PageBolt API key>`. No Node.js or `npx` needed. Use a client that supports custom headers.
+Check monthly quota for free: `check_usage` with `{}`. Keep your key out of chat and Git.
 
-**Cursor:** Set `PAGEBOLT_API_KEY` in the environment that launches Cursor, then restart Cursor so it inherits the variable. Add this to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (this project). If you already have `mcpServers`, merge just the `pagebolt` entry. Leave the variable reference as written:
+## Client setup
+
+### Hosted in Cursor
+
+No OAuth or separate registration is required. Use an MCP client that supports custom HTTP headers. Replace `<key>` in the quick start with your existing API key, or let Cursor read it from the environment.
+
+Set `PAGEBOLT_API_KEY` in the environment that launches Cursor, then restart Cursor so it inherits the variable. Add this to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (this project). If you already have `mcpServers`, merge just the `pagebolt` entry. Leave the variable reference as written:
 
 ```json
 {
@@ -59,13 +44,15 @@ Connect to `https://mcp.pagebolt.dev/mcp` with the HTTP header `Authorization: B
 - **Cursor at work:** If your organization uses an MCP allowlist, ask your admin to allow the exact URL `https://mcp.pagebolt.dev/mcp`. See [Cursor’s MCP configuration](https://cursor.com/docs/mcp).
 - **Cursor Cloud Agents:** Configure the HTTP server and Bearer header at [cursor.com/agents](https://cursor.com/agents) instead of relying on your local file or environment. See [Cloud Agent capabilities](https://cursor.com/docs/cloud-agent/capabilities).
 
-Hosted tools return results inline, as links or as job IDs. They have no access to your filesystem (`saveTo`) or persistent browser sessions (`session_id`). For pages PageBolt can reach behind a login, tools such as `run_sequence` and `record_video` still accept `cookies` or `authState` for the target site. Your PageBolt key authenticates the MCP connection, not the target site.
+Hosted tools return results inline, as links or as job IDs. They have no access to your filesystem (`saveTo`) or persistent browser sessions (`session_id`). For pages pagebolt.dev can reach behind a login, tools such as `run_sequence` and `record_video` still accept `cookies` or `authState` for the target site. Your API key authenticates the MCP connection, not the target site.
 
-#### Local (stdio)
+If Cursor gets HTTP 401 from the hosted server, check that Cursor inherited `PAGEBOLT_API_KEY` and that the header starts with `Bearer` followed by a space. Setting the variable in a terminal after Cursor starts won’t update the running app.
 
-Use stdio if your client launches a command, or if you need local file output or persistent browser sessions (Starter+). The MCP server runs locally; PageBolt still runs the browser remotely.
+### Local in Claude Desktop and other stdio clients
 
-`npx -y pagebolt-mcp` uses the stable npm release (`latest`: 1.17.1 as of December 18, 2026). For [1.18.0 features](CHANGELOG.md), pin `npx -y pagebolt-mcp@1.18.0` (`next` at release) by replacing `pagebolt-mcp` in `args` below with `pagebolt-mcp@1.18.0`.
+Use stdio if your client launches a command, or if you need local file output or persistent browser sessions (Hobby or higher, excluding Pay As You Go). The MCP server runs locally; pagebolt.dev still runs the browser remotely.
+
+`npx -y pagebolt-mcp` follows npm’s `latest` tag (1.17.1 on December 31, 2026). Version 1.18.0 is on `next` as of that date. To use ElevenLabs, structured output or the server factory locally, install [1.18.0](https://github.com/Custodia-Admin/pagebolt-mcp/blob/main/CHANGELOG.md) or run `npx -y pagebolt-mcp@1.18.0`. For the pinned command, replace `pagebolt-mcp` in `args` below with `pagebolt-mcp@1.18.0`. The hosted service does not use your local npm package.
 
 In Claude Desktop’s `claude_desktop_config.json`, Windsurf, Cline or another stdio client, use this configuration in private settings. Replace the placeholder there, not in a shared project file. For Cursor, use `${env:PAGEBOLT_API_KEY}` as the value instead.
 
@@ -83,39 +70,61 @@ In Claude Desktop’s `claude_desktop_config.json`, Windsurf, Cline or another s
 }
 ```
 
-### 3. Try it without using quota
+On a monthly quota, “Take a screenshot of https://example.com” uses one request. See the [full pagebolt.dev docs](https://pagebolt.dev/docs).
 
-Ask your assistant: “Call PageBolt’s `check_usage` with `{}` and show my remaining requests.” You should see your plan, usage and remaining quota.
+## Sample output
 
-If Cursor gets HTTP 401 from the hosted server, check that Cursor inherited `PAGEBOLT_API_KEY` and that the header starts with `Bearer` followed by a space. Setting the variable in a terminal after Cursor starts won’t update the running app.
+### Narrated video
 
-Captures count toward your plan. For example, “Take a screenshot of https://example.com” uses one request. See the [full PageBolt docs](https://pagebolt.dev/docs).
+[Watch the 10-second MP4 with sound](https://pagebolt.dev/media/examples/mcp-sentinel.mp4). The banner shows a detail from a `record_video` call for a fictional practice. The first line introduces appointment requests. The second explains where to find notes, documents and visits.
+
+### Screenshot
+
+`take_screenshot` captures the Sentinel home page with a browser frame and a midnight background. [Open the original PNG](https://pagebolt.dev/media/examples/api/screenshot.png).
+
+[![Sentinel home page with a framed browser window](https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/screenshot.png)](https://pagebolt.dev/media/examples/api/screenshot.png)
+
+### Page inspection
+
+`inspect_page` found this link on idgraph.app. Use its selector in a browser step. [See the underlying API response](https://pagebolt.dev/media/examples/api/inspect.json).
+
+![Pricing links to /pricing. Selector: nav.primary-nav > a:nth-of-type(2)](https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/inspection.png)
+
+### PDF
+
+`generate_pdf` turns invoice HTML into a document. [Open the sample PDF at reading size](https://pagebolt.dev/media/examples/api/page.pdf).
+
+<a href="https://pagebolt.dev/media/examples/api/page.pdf"><img width="448" alt="One-page sample invoice from Willow Studio" src="https://raw.githubusercontent.com/Custodia-Admin/pagebolt-mcp/main/images/invoice.png"></a>
 
 ---
 
 ## Tools
 
+[Prompts](#prompts) · [Resources](#resources) · [Configuration](#configuration)
+
+Send `{}` when a tool needs no inputs. Unverified keys have restricted access. Verify your email before using video, sequences, jobs, sessions, voice listing or the hosted agent.
+
 ### `take_screenshot`
 
-Capture a pixel-perfect screenshot of any URL, HTML, or Markdown.
+Capture a screenshot of a reachable URL, HTML, or Markdown.
 
 **Key parameters:**
-- `url` / `html` / `markdown` — content source
-- `width`, `height` — viewport size (default: 1280x720)
-- `viewportDevice` — device preset (e.g. `"iphone_14_pro"`, `"macbook_pro_14"`)
-- `fullPage` — capture the entire scrollable page
-- `darkMode` — emulate dark color scheme
-- `format` — `png`, `jpeg`, or `webp`
-- `blockBanners` — hide cookie consent banners
-- `blockAds` — block advertisements
-- `blockChats` — remove live chat widgets
-- `blockTrackers` — block tracking scripts
-- `extractMetadata` — get page title, description, OG tags alongside the screenshot
-- `selector` — capture a specific DOM element
-- `delay` — wait before capture (for animations)
-- `cookies`, `headers`, `authorization` — authenticated captures
-- `geolocation`, `timeZone` — location emulation
-- ...and 15+ more
+- `url` / `html` / `markdown`: at least one source is required
+- `width`, `height`: viewport size (default: 1280x720)
+- `viewportDevice`: device preset (e.g. `"iphone_14_pro"`, `"macbook_pro_14"`)
+- `fullPage`: capture the entire scrollable page
+- `darkMode`: emulate dark color scheme
+- `format`: `png`, `jpeg`, or `webp`
+- `blockBanners`: hide cookie consent banners
+- `blockAds`: block advertisements
+- `blockChats`: remove live chat widgets
+- `blockTrackers`: block tracking scripts
+- `extractMetadata`: get page title, description, OG tags alongside the screenshot
+- `selector`: capture a specific DOM element
+- `delay`: wait before capture (for animations)
+- `cookies`, `headers`, `authorization`: authenticated captures
+- `geolocation`, `timeZone`: location emulation
+- `style`: set the frame, background, padding, corner radius and shadow. See the [API reference](https://pagebolt.dev/docs) for more options.
 
 **Example prompts:**
 - "Screenshot https://example.com on an iPhone 14 Pro"
@@ -124,9 +133,9 @@ Capture a pixel-perfect screenshot of any URL, HTML, or Markdown.
 
 ### `generate_pdf`
 
-Generate a PDF from any URL or HTML content.
+Generate a PDF from a reachable URL or HTML content.
 
-**Parameters:** `url`/`html`, `format` (A4/Letter/Legal), `landscape`, `margin`, `scale`, `pageRanges`, `delay`, `saveTo` (stdio only). Hosted MCP returns a signed link when available or embeds the PDF if it fits.
+**Parameters:** `url` or `html` (one required), `format` (for example A4, Letter or Legal), `landscape`, `margin`, `scale`, `pageRanges`, `delay`, `saveTo` (stdio only). Hosted MCP returns a signed link when available or embeds the PDF if it fits.
 
 **Example prompts:**
 - (stdio) "Generate a PDF of https://example.com and save it to ./report.pdf"
@@ -134,9 +143,9 @@ Generate a PDF from any URL or HTML content.
 
 ### `create_og_image`
 
-Create Open Graph / social preview images.
+Create social preview images. No required fields. Use `title` to supply the headline.
 
-**Parameters:** `template` (default/minimal/gradient), `html` (custom), `title`, `subtitle`, `logo`, `bgColor`, `textColor`, `accentColor`, `width`, `height`, `format`
+**Parameters:** `template` (default/minimal/gradient), `html` (custom, Growth or Scale only), `title`, `subtitle`, `logo`, `bgColor`, `textColor`, `accentColor`, `width`, `height`, `format`
 
 **Example prompts:**
 - "Create an OG image with title 'How to Build a SaaS' using the gradient template"
@@ -144,23 +153,32 @@ Create Open Graph / social preview images.
 
 ### `run_sequence`
 
-Execute multi-step browser automation.
+**Required:** `steps`, a non-empty array. Include at least one `screenshot` or `pdf` output, up to five in total. Each output counts as one request on quota plans. The MCP schema also lists `diff`, but the API rejects that step. Use `visual_diff` for a separate comparison.
 
-**Actions:** `navigate`, `click`, `dblclick`, `fill`, `select`, `hover`, `scroll`, `wait`, `wait_for`, `evaluate`, `press_key`, `screenshot`, `pdf`, `diff`
+Every step needs `action`. Supply these fields for the corresponding actions:
 
-**`observeAfterEachStep`** (optional, **free**): attaches a compact state snapshot (page type + top interactive elements + suggested actions, no screenshot) to each step result, so an agent can confirm what's on screen — e.g. that a dropdown opened — and pick the right selector for its next call without blind-batching.
+- `navigate`: `url`
+- `click`, `dblclick`, `hover`, `wait_for`: `selector`
+- `fill`, `select`: `selector` and `value`
+- `wait`: `ms` (milliseconds); `press_key`: `key`; `evaluate`: non-empty `script`
+- `scroll`: use `selector` or `y` for a specific target
+- `screenshot`, `pdf`: no other required fields
+
+Set `observeAfterEachStep: true` for a compact snapshot of page type, interactive elements and suggested actions after each step. It adds no screenshot or extra charge.
 
 **Example prompts:**
-- "Go to https://example.com, click the pricing link, then screenshot both pages"
+- "Open the home page, take a screenshot, click the pricing link and take another screenshot"
 - "Navigate to the login page, fill in test credentials, submit, and screenshot the dashboard"
 
 ### `inspect_page`
 
-Inspect a web page and get a structured map of all interactive elements, headings, forms, links, and images — each with a unique CSS selector.
+Find interactive elements and their CSS selectors, headings, forms, links and images.
 
-**Key parameters:** `url`/`html`, `width`, `height`, `viewportDevice`, `darkMode`, `cookies`, `headers`, `authorization`, `blockBanners`, `blockAds`, `waitUntil`, `waitForSelector`, `includeConsole`
+**Required:** `url` or `html`, or a live `session_id` in stdio.
 
-**`includeConsole`** (optional, opt-in): also capture the page's browser console output (`console.log`/`info`/`warn`/`error`) and uncaught JavaScript errors emitted during load. Adds a "Console" section to the result — useful for debugging a page's runtime behavior, not just its static DOM. Also available on `observe_page`.
+**Options:** `width`, `height`, `viewportDevice`, `darkMode`, `cookies`, `headers`, `authorization`, `blockBanners`, `blockAds`, `waitUntil`, `waitForSelector`, `includeConsole`
+
+**`includeConsole`** (optional, opt-in): also capture the page's browser console output (`console.log`/`info`/`warn`/`error`) and uncaught JavaScript errors emitted during load. Adds a "Console" section to the result: useful for debugging a page's runtime behavior, not just its static DOM. Also available on `observe_page`.
 
 **Example prompts:**
 - "Inspect https://example.com and tell me what buttons and forms are on the page"
@@ -171,13 +189,15 @@ Inspect a web page and get a structured map of all interactive elements, heading
 
 ### `observe_page`
 
-Get a compact, token-budgeted **observation** of any page, purpose-built for AI agents: id-indexed interactive elements (role, name, CSS selector, state), a heuristic page-type classification, and grouped suggested actions — optionally bundled with readable content, the ARIA tree, a screenshot, and console output.
+Get a compact **observation** for an AI agent: id-indexed interactive elements (role, name, CSS selector, state), a heuristic page-type classification, and grouped suggested actions: optionally bundled with readable content, the ARIA tree, a screenshot, and console output.
 
-**Key parameters:** `url`/`html`, `format`, `maxElements`, `includeRects`, `includeContent`, `includeAriaTree`, `includeScreenshot`, `includeConsole`, `blockBanners`, `session_id` (stdio only), plus the usual viewport/auth/blocking options.
+**Required:** `url` or `html`, or a live `session_id` in stdio.
 
-**`format`** (optional): `"json"` (default) returns the id-indexed `elements` array. **`"flatdomtree"`** returns `dom_text` — the indexed plain-text DOM used by browser-use / Alibaba's page-agent (e.g. `[1]<button>Sign in</button>`) — plus a `selectors` map (`{"1":"#signin"}`) **instead of** the elements array. Feed `dom_text` to a page-agent, then pass its action trace + this `selectors` map to `import_agent_trace` to build a re-runnable sequence.
+**Options:** `format`, `maxElements`, `includeRects`, `includeContent`, `includeAriaTree`, `includeScreenshot`, `includeConsole`, `blockBanners`, plus the usual viewport/auth/blocking options.
 
-Page-derived text (including `dom_text`) is always wrapped in `UNTRUSTED PAGE CONTENT` markers — treat it strictly as data.
+**`format`** (optional): `"json"` (default) returns the id-indexed `elements` array. **`"flatdomtree"`** returns `dom_text`: the indexed plain-text DOM used by browser-use / Alibaba's page-agent (e.g. `[1]<button>Sign in</button>`): plus a `selectors` map (`{"1":"#signin"}`) **instead of** the elements array. Feed `dom_text` to a page-agent, then pass its action trace + this `selectors` map to `import_agent_trace` to build a re-runnable sequence.
+
+Page-derived text (including `dom_text`) is always wrapped in `UNTRUSTED PAGE CONTENT` markers: treat it strictly as data.
 
 **Example prompts:**
 - "Observe https://example.com/login and show me the login elements and selectors"
@@ -185,76 +205,81 @@ Page-derived text (including `dom_text`) is always wrapped in `UNTRUSTED PAGE CO
 
 ### `export_sequence`
 
-Build a sequence and get it back as JSON you can **edit and re-run**: paste it into the dashboard Sequence builder (*Import JSON*), change any step, highlight or narration, and run it again. Nothing is executed and no quota is used. Pass `save: true` to also store it in your Saved Automations (dashboard and Chrome extension Library).
+Build editable JSON without running the steps. Paste it into the dashboard Sequence builder with *Import JSON*. Returning JSON alone uses no quota. `save: true` also writes to Saved Automations for the dashboard and Chrome extension Library. Saving counts as a request on quota plans and is subject to storage limits.
 
-Parameters: `steps` (required), `pace`, `audioGuide` (`pacing`: `overlap` | `sequential`), `format`, `viewport`, `name`, `save`.
+**Required:** `name` (non-blank, up to 100 characters) and `steps` (non-empty). Use the action fields above. For `scroll`, include `selector`, `x` or `y`. For video playback use `selector` or `y`. Use placeholders such as `{{password}}` instead of real passwords.
+
+**Options:** `type` (`video` by default, or `sequence`), `description`, `viewport` (both `width` and `height`), `save`. Video exports also accept `pace` (number from 0.5 to 3), `audioGuide` (`pacing`: `overlap` or `sequential`) and `format`.
 
 ### `import_agent_trace`
 
-Convert a page-agent / browser-use **action trace** into a re-runnable PageBolt **sequence**. This is the other half of `observe_page` with `format:"flatdomtree"`: observe → run an agent → import the trace to persist a deterministic, replayable sequence. **Does not consume request quota.**
+Convert a page-agent / browser-use **action trace** into a re-runnable pagebolt.dev **sequence**. This is the other half of `observe_page` with `format:"flatdomtree"`: observe → run an agent → import the trace to persist a deterministic, replayable sequence. **Does not consume request quota.**
 
 **Key parameters:**
-- `trace` — array of action entries (required). Supports both `{action, index|selector, value, ...}` and `{action_name: {...}}` shapes.
-- `selectors` — optional index→CSS map (e.g. from `observe_page` `format:"flatdomtree"`) used to resolve numeric element indices.
-- `name` — optional name for the sequence.
-- `type` — `"sequence"` (default) or `"video"`.
-- `save` — `true` (default) persists the sequence; `false` is a dry run that returns the translated steps + `step_count` without saving.
+- `trace`: non-empty array of action entries (required). Supports both `{action, index|selector, value, ...}` and `{action_name: {...}}` shapes.
+- `selectors`: pass the map from `observe_page` (`format: "flatdomtree"`) if the trace uses indices instead of CSS selectors.
+- `name`: optional name for the sequence.
+- `type`: `"sequence"` (default) or `"video"`.
+- `save`: `true` (default) persists the sequence; `false` is a dry run that returns the translated steps + `step_count` without saving.
 
 **Example prompts:**
 - "Import this browser-use trace as a sequence, but do a dry run first (save: false)"
-- "Turn the agent trace from that observe call into a saved PageBolt sequence named 'Login flow'"
+- "Turn the agent trace from that observe call into a saved pagebolt.dev sequence named 'Login flow'"
 
 ### `act_on_page`
 
-Goal-driven automation. Give it a URL and a plain-English **goal**; PageBolt runs an **observe → plan → act → verify** loop server-side until the goal is met, then returns a structured **trace** of every action plus a success/failure status. You do **not** author selectors or a step list — this is the "hands" on top of `observe_page` (the "eyes").
+Give the agent a URL and a goal. It chooses the tools and may stop before it reaches the goal. The result gives the status (`succeeded` or `failed`), the number of tool calls, a summary and token and request usage. It does not include the pictures or files the agent made. The [API](https://pagebolt.dev/docs) returns those, with an event log and the duration.
 
 **Key parameters:**
 - `url` — the page to start on (required)
-- `goal` — plain-English outcome you want, e.g. "Log in and open the billing page" (required)
-- `maxSteps` — cap on planning iterations (default 8; clamped to your plan ceiling)
-- `allowedDomains` — hosts the agent may navigate to (defaults to the start host only)
-- `credentials` — `{ username, password }`, substituted at execution time only, **never logged or sent to the planner LLM**; shown in the trace as `<redacted>`
-- `session_id` (stdio only) — run inside an existing session to reuse cookies/login
+- `goal` — plain-English outcome you want, e.g. "Find the pricing page" (required)
+- `maxSteps` — planning rounds, not tool calls (default 8). Plan ceilings: Free and Hobby 8, Starter and PAYG 10, Growth 15, Scale 20.
 
-**When to use which:** use `act_on_page` when you only know the *outcome*; use `run_sequence` when you already know the exact deterministic steps/selectors (cheaper).
+Use `run_sequence` instead when you know the steps and selectors.
 
-**Plan & cost:** Starter+ only. Metered: **2 requests base + 1 per step taken** (a 4-step run costs 6 requests).
+**Plans and cost:** All plans require a verified email. Free includes 3 hosted agent sessions per month with tool and request limits.
+
+Free and subscriptions: 1 request per planning turn, plus 1 per successful screenshot, inspect, observe or PDF call and per sequence output, and 3 per successful record_video call.
+
+Pay as you go (PAYG): $0.20 per call including tools. A failed run with HTTP 200 still counts. Usage counts requests, not dollars.
 
 **Example prompts:**
-- "On https://app.example.com/login, log in with these credentials and open the billing page"
-- "Go to https://example.com and accept the cookie banner, then start a free trial"
+- "On https://example.com, open the link and report the page title"
+- "Find the pricing page and list the available plans"
 
-**Tip:** Scope `allowedDomains` tightly and avoid pointing it at destructive flows — the agent treats page text as untrusted and pursues only your goal.
+**Tip:** The agent may visit any public host. Private addresses are blocked. The HTTP request times out after 35 seconds. Avoid destructive actions.
+
+**Not supported:** `allowedDomains`, `credentials` and `session_id`. Versions 1.17.1 and 1.18.0 still list some of them, but a request that contains one is refused. Nothing runs and nothing is charged.
 
 ### `record_video`
 
 Record a professional demo video of a multi-step browser automation sequence with cursor effects, click animations, smooth movement, and optional AI voice narration.
 
 **Key parameters:**
-- `steps` — same actions as `run_sequence` (except no screenshot/pdf — the whole sequence is the video)
-- `format` — `mp4`, `webm`, or `gif` (default: mp4; webm/gif require Starter+)
-- `framerate` — 24, 30, or 60 fps (default: 30)
-- `pace` — speed preset: `"fast"`, `"normal"`, `"slow"`, `"dramatic"`, `"cinematic"`, or a number 0.25–6.0
-- `cursor` — style (`highlight`/`circle`/`spotlight`/`dot`/`classic`), color, size, smoothing, persist
-- `clickEffect` — style (`ripple`/`pulse`/`ring`), color
-- `zoom` — auto-zoom on clicks with configurable level and duration
-- `frame` — browser chrome: `{ enabled: true, style: "macos" }` adds a macOS title bar
-- `background` — styled background: `{ enabled: true, type: "gradient", gradient: "midnight", padding: 40, borderRadius: 12 }`
-- `audioGuide` — AI voice narration: `{ enabled: true, script: "Intro. {{1}} Step one. {{2}} Step two. Outro." }`
-- `darkMode` — emulate dark color scheme in the browser (recommended for light-background sites)
-- `blockBanners` — hide cookie consent popups (use on almost every recording)
+- `steps` (required): a non-empty array of `run_sequence` actions, plus `highlight` with a `selector`. Omit `screenshot`, `pdf` and `diff`. For `scroll`, supply `selector` or numeric `y`.
+- `format`: `mp4` (default) on all plans. `webm` requires Starter, Growth, Scale or Pay As You Go. `gif` requires Growth or Scale and cannot include narration.
+- `framerate`: the API accepts 24, 30 or 60 fps (default: 30).
+- `pace`: speed preset: `"fast"`, `"normal"`, `"slow"`, `"dramatic"`, `"cinematic"`, or a number 0.25–6.0
+- `cursor`: style (`highlight`/`circle`/`spotlight`/`dot`/`classic`), color, size, smoothing, persist
+- `clickEffect`: style (`ripple`/`pulse`/`ring`), color
+- `zoom`: configure level and duration. Set `zoom.enabled: true` on the individual click step to zoom in. The API ignores global `autoZoom` and global `zoom.enabled`.
+- `frame`: browser chrome: `{ enabled: true, style: "macos" }` adds a macOS title bar
+- `background`: styled background: `{ enabled: true, type: "gradient", gradient: "midnight", padding: 40, borderRadius: 12 }`
+- `audioGuide`: AI voice narration: `{ enabled: true, script: "{{0}} Step one. {{1}} Step two. Outro." }`
+- `darkMode`: request the site’s dark theme
+- `blockBanners`: hide cookie consent popups (use on almost every recording)
 
 **Hosted:** `record_video` runs asynchronously. Use `wait_s` (0–30 seconds, default 30) to control how long to wait for the result. If it’s still running, wait `poll_after_s` seconds and call `get_job` with the returned `job_id`. Polling is free. Resubmitting can charge you again because automatic deduplication isn’t guaranteed.
 
 **Stdio only:**
-- `async` — defaults to `true` unless you pass `saveTo`. Set `false` for a synchronous render that returns the video inline and writes it locally.
-- `pollTimeoutMs` — how long to wait for an async job (default: 240000 ms). If it’s still running, use `get_job` with the returned `job_id`.
-- `saveTo` — local output path for synchronous recordings.
+- `async`: defaults to `true` unless you pass `saveTo`. Set `false` for a synchronous render that returns the video inline and writes it locally.
+- `pollTimeoutMs`: how long to wait for an async job (default: 240000 ms). If it’s still running, use `get_job` with the returned `job_id`.
+- `saveTo`: local output path for synchronous recordings.
 
-Successful renders count toward your plan. To watch a private video, sign in as the PageBolt account owner.
+Successful renders count toward your plan. To watch a private video, sign in as the pagebolt.dev account owner.
 
 **Example prompts:**
-- "Record a video of logging into https://example.com with a spotlight cursor"
+- "Record a demo of my signup page with a spotlight cursor"
 - (stdio) "Make a narrated demo video of the signup flow at slow pace, save as demo.mp4"
 - "Record a demo of https://example.com with a macOS frame and midnight background"
 
@@ -262,18 +287,16 @@ Successful renders count toward your plan. To watch a private video, sign in as 
 
 #### Best Practices for Polished Video Demos
 
-**1. Always inspect_page first**
+**1. Inspect the page first**
 
-Never guess CSS selectors. Call `inspect_page` on the target URL before building your steps — it returns exact selectors for every button, input, and link. Guessed selectors like `button.primary` frequently miss; discovered selectors like `#radix-trigger-tab-dashboard` always hit.
+Check that selectors still match after navigation or a page update.
 
-```
-1. inspect_page(url, { blockBanners: true })
-2. record_video(steps using selectors from step 1, ...)
-```
+1. Call `inspect_page` with the page URL and `blockBanners: true`.
+2. Use the returned selectors in the steps you pass to `record_video`.
 
 **2. Use `live: true` on wait steps after clicks and navigations**
 
-After a click or navigate, content loads asynchronously. `live: false` (the default) freezes a single frame immediately — before anything renders. Set `live: true` on any wait step that follows an interaction so the video captures the actual page loading.
+`live: false` holds one frame. `live: true` records motion. If omitted, waits after clicks and navigation record live; in other cases the recorder may check for motion first.
 
 ```json
 [
@@ -282,13 +305,13 @@ After a click or navigate, content loads asynchronously. `live: false` (the defa
 ]
 ```
 
-**3. Use `darkMode: true` for light-background sites**
+**3. Check the theme**
 
-If the target site has a white or very light background, it will clash with gradient/glass video backgrounds. Set `darkMode: true` to emulate `prefers-color-scheme: dark` — most modern sites adapt cleanly, and the result looks far more polished on screen.
+`darkMode: true` requests `prefers-color-scheme: dark`. Check the result first. Sites without a dark theme may not change.
 
 **4. Use `pace`, not wait steps, for timing**
 
-`pace` automatically inserts pauses between every step. Only use `wait` steps when the page genuinely needs load time (after navigation, after a click that triggers a fetch). Don't pad every transition with a wait — it creates dead air.
+`pace` automatically inserts pauses between every step. Only use `wait` steps when the page genuinely needs load time (after navigation, after a click that triggers a fetch). Don't pad every transition with a wait: it creates dead air.
 
 | Use case | What to do |
 |----------|-----------|
@@ -298,18 +321,18 @@ If the target site has a white or very light background, it will clash with grad
 
 **5. Write an outro in the narration script**
 
-Audio is the master clock — the video trims or extends to match the TTS duration. Always end your `audioGuide.script` with a sentence after the last `{{N}}` marker. This prevents abrupt endings and gives the viewer a call to action.
+For narration, set `audioGuide.enabled` to `true`. Add `narration` to individual steps or use `audioGuide.script` with at least one `{{N}}` marker. Start at `{{0}}` and count wait steps too. Finish the last sentence after the final marker.
 
 ```json
 {
   "audioGuide": {
     "enabled": true,
-    "script": "Welcome to PageBolt. {{1}} First, navigate to the dashboard. {{2}} Click on the export button. {{3}} Your report downloads instantly. Try it free at pagebolt.dev."
+    "script": "{{0}} Open the dashboard. {{1}} Select Reports. {{2}} Click Export to download the report."
   }
 }
 ```
 
-The text after `{{3}}` plays over the final frames as a clean outro. Without it, the audio ends mid-sequence and the remaining video plays in silence.
+The text after `{{2}}` narrates the third step in this three-step example.
 
 **6. Add notes on every meaningful step**
 
@@ -317,12 +340,14 @@ Notes render as styled tooltip overlays during playback. Add a `"note"` field on
 
 ```json
 [
-  { "action": "navigate", "url": "https://example.com", "note": "Opening the dashboard" },
+  { "action": "navigate", "url": "https://app.example.com", "note": "Opening the dashboard" },
   { "action": "click", "selector": "#export-btn", "note": "Click to export as PDF" }
 ]
 ```
 
-**7. Complete polished video example**
+**7. Example recording**
+
+Replace the sample URL and selectors with values from your own page.
 
 ```json
 {
@@ -345,28 +370,42 @@ Notes render as styled tooltip overlays during playback. Add a `"note"` field on
   "clickEffect": { "style": "ripple" },
   "audioGuide": {
     "enabled": true,
-    "script": "Here's how the export flow works. {{1}} Open the app and navigate to the dashboard. {{2}} Switch to the Reports tab. {{3}} Click Export. {{4}} Your report is ready in seconds. Try it free at example.com."
+    "script": "{{0}} Open the app. {{1}} Wait for the dashboard. {{2}} Switch to Reports. {{3}} Wait for the list. {{4}} Click Export. {{5}} Wait for the file. {{6}} Scroll down to review the results."
   }
 }
 ```
 
+### `visual_diff`
+
+Both sides are required. Supply `url_a` or `html_a` for the first page and `url_b` or `html_b` for the second. Use `threshold` to adjust sensitivity.
+
+### `create_session`, `list_sessions`, `destroy_session`
+
+Local stdio only. Hobby, Starter, Growth and Scale include persistent sessions. Free and Pay As You Go do not. The browser still runs in the cloud.
+
+Use `{}` to create or list sessions. `destroy_session` requires `session_id`. Each successful session management call counts toward your request quota.
+
+### `list_elevenlabs_voices`
+
+An ElevenLabs key is required to list your voices. For narration, set `audioGuide.enabled` to `true`, `audioGuide.provider` to `elevenlabs` and provide `audioGuide.elevenlabs.voiceId` or `audioGuide.elevenlabs.voiceName`. Filter by `search`. For local use, choose version 1.18.0 rather than 1.17.1.
+
 ### `list_devices`
 
-List all 25+ available device presets with viewport dimensions.
+List device presets with viewport dimensions. This uses one request on quota plans.
 
 **Example prompt:**
 - "What device presets are available for screenshots?"
 
 ### `check_usage`
 
-Check your current API usage and plan limits.
+Check your plan and remaining monthly requests without consuming quota. Pay As You Go has no monthly request limit, so this tool can fail on the missing numeric limit. Check your prepaid balance in the [dashboard](https://pagebolt.dev/dashboard).
 
 **Example prompt:**
 - "How many API requests do I have left this month?"
 
 ### `list_jobs`
 
-List recent async jobs with their IDs, types, statuses and timestamps. Listing jobs is metered. If you already have the ID, use `get_job` instead.
+List recent async jobs with their IDs, types, statuses and timestamps. Listing jobs counts as one request on quota plans, but has no Pay As You Go charge. If you already have the ID, use `get_job` instead.
 
 **Example prompt:**
 - "List my recent async video jobs and their status"
@@ -378,7 +417,7 @@ Poll a single job **for free**. When the job completes, `get_job` returns the av
 **Parameters:** `job_id` (required), `wait_s` (hosted only, 0–30 seconds, default 0).
 
 **Example prompt:**
-- "Check the status of video job abc123"
+- "Check the status using the job ID from my last recording"
 
 ---
 
@@ -388,15 +427,15 @@ Pre-built prompt templates for common workflows. In clients that support MCP pro
 
 ### `/capture-page`
 
-Capture a clean screenshot of any URL with sensible defaults (blocks banners, ads, chats, trackers).
+Capture a screenshot of a reachable URL with sensible defaults (blocks banners, ads, chats, trackers).
 
-**Arguments:** `url` (required), `device`, `dark_mode`, `full_page`
+**Arguments:** `url` (required), `device`, `dark_mode`, `full_page`, `style_theme`
 
 ### `/record-demo`
 
-Record a professional demo video. The agent inspects the page first to discover selectors, then builds a video recording sequence.
+Record a demo video. The agent inspects the page first to discover selectors, then builds a video recording sequence.
 
-**Arguments:** `url` (required), `description` (required — what the demo should show), `pace`, `format`
+**Arguments:** `url` (required), `description` (required: what the demo should show), `pace`, `format`, `frame`, `background`
 
 ### `/audit-page`
 
@@ -406,7 +445,7 @@ Inspect a page and get a structured analysis of its elements, forms, links, head
 
 ### `/capture-authenticated`
 
-Capture a page behind a login using the [auth.md](https://workos.com/auth.md) discovery pattern: find the target's auth metadata, obtain a credential on the user's behalf, then hand it to PageBolt via `authorization`/`cookies`/`headers`. Includes a built-in reality check — auth.md grants **API tokens, not browser session cookies**, so cookie-session web apps still need a real session cookie (which the prompt guides the agent to request).
+Capture a page behind a login using the [auth.md](https://workos.com/auth.md) discovery pattern: find the target's auth metadata, obtain a credential on the user's behalf, then hand it to pagebolt.dev via `authorization`/`cookies`/`headers`. Includes a built-in reality check: auth.md grants **API tokens, not browser session cookies**, so cookie-session web apps still need a real session cookie (which the prompt guides the agent to request).
 
 **Arguments:** `url` (required), `capture` (`observe`|`screenshot`), `credential`, `credential_type` (`bearer`|`cookie`|`header`)
 
@@ -416,7 +455,7 @@ Capture a page behind a login using the [auth.md](https://workos.com/auth.md) di
 
 ### `pagebolt://api-docs`
 
-The full PageBolt API reference as a text resource. AI agents that support MCP resources can read this for detailed parameter documentation beyond what fits in tool descriptions. Content is fetched from the live `llms-full.txt` endpoint.
+The full pagebolt.dev API reference as a text resource. AI agents that support MCP resources can read this for detailed parameter documentation beyond what fits in tool descriptions. Content is fetched from the live `llms-full.txt` endpoint.
 
 ---
 
@@ -424,16 +463,16 @@ The full PageBolt API reference as a text resource. AI agents that support MCP r
 
 This section describes **stdio in `pagebolt-mcp@1.18.0`**. For the hosted service, see [Quick Start](#quick-start).
 
-Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `registerResource`), keeping the SDK 1.26 protocol behaviour that 1.17.1 was written against where newer SDKs changed it (**Validation errors** below). "1.17.1" here means the published npm package (commit eeeccbb) and its successor on `main` (31fb519, which added `list_elevenlabs_voices` and ElevenLabs narration); both were tested. Except for the changes below, tool names, parameters, defaults, the requests sent to PageBolt (including 1.17.1's retries and fallbacks), timing (one 120 s deadline per request, up to the response headers) and message sizes (stdio messages of any size are read) are those of 1.17.1, and a successful call's `content` is byte-identical. What changed for existing callers: an error result can carry one extra trailing text item (**Actionable errors** below), a cancelled call now stops (**Cancellation**), async `record_video` never starts a synchronous render after a direct 2xx or any final 202 (**No resubmission after acceptance**), the tool descriptions and server instructions were rewritten (`tools/list` is about 1.7 KB larger), the server reports its real version, and the `user-agent` sent to PageBolt carries that version. If your 1.17.1 install resolved SDK 1.32 or later, calls without `arguments` and prompt validation errors also behave as with SDK 1.26 again (**Validation errors**). Everything else below is additive.
+Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `registerResource`), keeping the SDK 1.26 protocol behaviour that 1.17.1 was written against where newer SDKs changed it (**Validation errors** below). The compatibility comparison covers published 1.17.1 (commit eeeccbb) and a later development commit (31fb519) that added `list_elevenlabs_voices` and ElevenLabs narration. Those features are not in 1.17.1. Except for the changes below, tool names, parameters, defaults, the requests sent to pagebolt.dev (including 1.17.1's retries and fallbacks), timing (one 120 s deadline per request, up to the response headers) and message sizes (stdio messages of any size are read) are those of 1.17.1, and a successful call's `content` is byte-identical. What changed for existing callers: an error result can carry one extra trailing text item (**Actionable errors** below), a cancelled call now stops (**Cancellation**), async `record_video` never starts a synchronous render after a direct 2xx or any final 202 (**No resubmission after acceptance**), the tool descriptions and server instructions were rewritten (`tools/list` is about 1.7 KB larger), the server reports its real version, and the `user-agent` sent to pagebolt.dev carries that version. If your 1.17.1 install resolved SDK 1.32 or later, calls without `arguments` and prompt validation errors also behave as with SDK 1.26 again (**Validation errors**). Everything else below is additive.
 
 - **Titles** on every tool, prompt and the resource, for client UIs.
-- **Tool annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), all four set explicitly and conservatively: a hint only promises what holds for every call the tool accepts. Request metering is not counted as a change to your environment; costs are stated in the descriptions.
+- **Tool annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), all four set explicitly and conservatively: a hint only promises what holds for every call the tool accepts. Request metering is not counted as a change to your environment; see [Pricing](#pricing) for billing. Some tool descriptions still show outdated plan rules.
 
   | Tools | read-only | destructive | idempotent | open world | Why |
   |---|---|---|---|---|---|
   | `take_screenshot`, `inspect_page`, `observe_page`, `visual_diff` | no | yes | no | yes | Capture or read a page, but `take_screenshot`, `inspect_page` and `visual_diff` accept your JavaScript (`injectJs`), `take_screenshot` and `visual_diff` also a `click` on the target first, and with `session_id` (`take_screenshot`, `inspect_page`, `observe_page`; not `visual_diff`) they navigate a persistent session away from its current page. |
   | `create_og_image` | no | yes | no | yes | Renders a template or your `html` in a disposable browser; scripts in your HTML run there and can make requests (as can `logo` / `bgImage` URLs). No target site, cookies or session. |
-  | `list_devices`, `check_usage`, `list_jobs`, `get_job`, `list_sessions` | yes | no | yes | no | Account / catalogue lookups on PageBolt only. |
+  | `list_devices`, `check_usage`, `list_jobs`, `get_job`, `list_sessions` | yes | no | yes | no | Account / catalogue lookups on pagebolt.dev only. |
   | `list_elevenlabs_voices` | yes | no | yes | yes | Reads the user's ElevenLabs account. |
   | `generate_pdf` | no | yes | no | yes | Writes `saveTo` (default `./output.pdf`) and overwrites an existing file; renders your `url` or `html`, and scripts in your HTML run and can make requests. |
   | `run_sequence` | no | yes | no | yes | Clicks, fills and runs scripts on the target site (can submit forms). |
@@ -445,24 +484,24 @@ Built on the MCP TypeScript SDK 1.32 (`registerTool` / `registerPrompt` / `regis
 
 - **Structured output (opt-in)**: with `PAGEBOLT_MCP_STRUCTURED=1`, every tool declares an `outputSchema` and returns `structuredContent` next to the unchanged text/image `content`, e.g. `check_usage` → `{ plan, usage: { current, limit, remaining }, percent_used }`, `record_video` → `{ delivery: "inline" | "hosted" | "pending", job_id, saved_path, url, duration_ms, ... }`. Fields copied from the REST API keep their API names (`size_bytes`, `pageType`, `elementIds`, ...), every field is optional (present when the API returned it), and no base64 payloads are duplicated into it (`export_sequence` does repeat the sequence it returns as text). Objects built from page text (`observe_page`, `inspect_page`, `act_on_page`) carry an `untrusted_content` notice. It is off by default because `structuredContent` travels in the same message as the `content`: an answer 1.17.1 delivered below the MCP SDK client's 10 MiB stdio read limit can go over it (an `export_sequence` result of more than about 5 MB, whose sequence is in both; a PDF of about 7.86 MB, whose answer was within a few hundred bytes of the limit), and that client then drops the answer and closes the connection. Turn it on only if your answers stay well below that size.
 - **Progress**: when the client sends a `progressToken`, `record_video` reports every job poll (`Job job_123: processing (14s elapsed, timeout 240s)`) and every tool sends a keep-alive notification every 5 s while the call runs, so clients that reset their timeout on progress don't give up on long renders. Notifications stop when the client cancels the call.
-- **Cancellation**: `notifications/cancelled` (any request id, including `0` and `""`, which the SDK's own handler ignores) aborts the in-flight PageBolt request, also while its response body is arriving, and stops job polling at once; nothing is retried, no file is written and no answer is sent after a cancel. PageBolt has no job-cancel endpoint yet, so a cancelled `record_video` render keeps running server-side and is charged if it succeeds (check it with `get_job`). 1.17.1 ignored cancels and kept working.
+- **Cancellation**: `notifications/cancelled` (any request id, including `0` and `""`, which the SDK's own handler ignores) aborts the in-flight pagebolt.dev request, also while its response body is arriving, and stops job polling at once; nothing is retried, no file is written and no answer is sent after a cancel. pagebolt.dev has no job-cancel endpoint yet, so a cancelled `record_video` render keeps running server-side and is charged if it succeeds (check it with `get_job`). 1.17.1 ignored cancels and kept working.
 - **No resubmission after acceptance**: after a direct 2xx or any final HTTP 202, the same tool call sends no further billable request. For async `record_video`, a job ID still triggers polling and inline video is still delivered. If the response is unreadable or has neither a job ID nor a video, 1.17.1 submitted a synchronous render that could start and charge for the same work again. Now you get an error saying the request was accepted and not resent. Check `list_jobs` before trying again.
   - Redirects are followed as before. Even a rare 303 → GET → 202 without a job ID or video now returns that error instead of submitting a synchronous render. A redirected 200 with neither a job ID nor inline video still triggers the old fallback, including the usual 303 → GET → 200. Retries and fallbacks after an HTTP error or no response are unchanged.
 - **Lifecycle**: stdin EOF drains as in 1.17.1 (requests already received finish and are answered, then the process exits 0); a closed stdout (EPIPE) no longer crashes the process, and it stops in-flight work, including a `pagebolt://api-docs` read (which a cancel also stops); responses nobody will read (a discarded 503 before its retry, a body left unread when a call ends, an unread non-2xx docs or download body) are closed.
-- **Actionable errors**: when a tool returns an error result whose final PageBolt HTTP status is 401, 402, 403, 429 or 500-599, the server sent no `hint`, and it is not an ElevenLabs refusal, the error text is unchanged and stays first, and one extra `How to fix: ...` text item follows it: where to set `PAGEBOLT_API_KEY` (401), the upgrade / top-up URL the server returned (402, 403), how long to wait (429, from `Retry-After`), and for 429 and 500-599 that the call was already retried once. It describes the final attempt only, and it never contains your key. It is left out (the error result is then exactly 1.17.1's) when the answer with it would come within 64 KiB of the MCP SDK client's 10 MiB stdio read limit, so a large error answer is never pushed over that limit.
-- **Validation errors (SDK 1.26 behaviour restored)**: npm 1.17.1 declares `@modelcontextprotocol/sdk ^1.26.0`, so its behaviour depends on the SDK your install resolved. With SDK 1.26 (older installs) a `tools/call` without `arguments` is refused and validation errors carry the zod issue list as JSON. With SDK 1.32 (a fresh 1.17.1 install today resolves 1.32.3) such a call runs as `{}`: `create_og_image`, `list_devices`, `check_usage`, `list_jobs`, `create_session` and `list_sessions` then do work, the other tools refuse with a different text, and prompt errors use the newer text (SDK 1.30 reformatted validation messages; 1.32 added the `{}` default). This server always behaves as with SDK 1.26: a call without `arguments` is refused and no request is sent (no work starts silently), invalid tool arguments give 1.26's error result text, and `prompts/get` with missing or invalid prompt arguments gives `-32602` with the zod issue list as JSON; a request the protocol schema itself rejects (e.g. a non-string prompt argument value) gives `-32603`, as with 1.26. **Send `arguments: {}` explicitly** when a tool needs no input: that works on every version.
+- **Actionable errors**: when a tool returns an error result whose final pagebolt.dev HTTP status is 401, 402, 403, 429 or 500-599, the server sent no `hint`, and it is not an ElevenLabs refusal, the error text is unchanged and stays first, and one extra `How to fix: ...` text item follows it: where to set `PAGEBOLT_API_KEY` (401), the upgrade / top-up URL the server returned (402, 403), how long to wait (429, from `Retry-After`), and for 429 and 500-599 that the call was already retried once. It describes the final attempt only, and it never contains your key. It is left out (the error result is then exactly 1.17.1's) when the answer with it would come within 64 KiB of the MCP SDK client's 10 MiB stdio read limit, so a large error answer is never pushed over that limit.
+- **Validation errors (SDK 1.26 behaviour restored)**: npm 1.17.1 declares `@modelcontextprotocol/sdk ^1.26.0`, so its behaviour depends on the SDK your install resolved. With SDK 1.26 (older installs) a `tools/call` without `arguments` is refused and validation errors carry the zod issue list as JSON. With SDK 1.32 (including 1.32.3) such a call runs as `{}`: `create_og_image`, `list_devices`, `check_usage`, `list_jobs`, `create_session` and `list_sessions` then do work, the other tools refuse with a different text, and prompt errors use the newer text (SDK 1.30 reformatted validation messages; 1.32 added the `{}` default). This server always behaves as with SDK 1.26: a call without `arguments` is refused and no request is sent (no work starts silently), invalid tool arguments give 1.26's error result text, and `prompts/get` with missing or invalid prompt arguments gives `-32602` with the zod issue list as JSON; a request the protocol schema itself rejects (e.g. a non-string prompt argument value) gives `-32603`, as with 1.26. **Send `arguments: {}` explicitly** when a tool needs no input: that works on every version.
 
 ---
 
 ## Configuration
 
-These environment variables configure the **local stdio server**. For ElevenLabs narration, voice listing or structured output, use `pagebolt-mcp@1.18.0`. Hosted MCP uses connection headers instead: `Authorization` for PageBolt and optionally `X-ElevenLabs-Key` for ElevenLabs.
+These environment variables configure the **local stdio server**. For ElevenLabs narration, voice listing or structured output, use `pagebolt-mcp@1.18.0`. Hosted MCP uses connection headers instead: `Authorization` for pagebolt.dev and optionally `X-ElevenLabs-Key` for ElevenLabs.
 
 | Environment Variable | Required | Default | Description |
 |---------------------|----------|---------|-------------|
-| `PAGEBOLT_API_KEY` | **Yes** | — | Your PageBolt API key ([get one free](https://pagebolt.dev)) |
+| `PAGEBOLT_API_KEY` | **Yes** | none | Your pagebolt.dev API key ([get one free](https://pagebolt.dev)) |
 | `PAGEBOLT_BASE_URL` | No | `https://pagebolt.dev` | API base URL |
-| `ELEVENLABS_API_KEY` | No | — | The user's own ElevenLabs key for `audioGuide.provider: "elevenlabs"` and `list_elevenlabs_voices`; sent only as a header, never stored by PageBolt |
+| `ELEVENLABS_API_KEY` | No | none | The user's own ElevenLabs key for `audioGuide.provider: "elevenlabs"` and `list_elevenlabs_voices`; sent only as a header, never stored by pagebolt.dev |
 | `PAGEBOLT_MCP_STRUCTURED` | No | off | `1` turns on output schemas and `structuredContent` (see Protocol features: keep it off if answers can approach 10 MiB) |
 
 ### Embedding the server (`pagebolt-mcp/server`)
@@ -476,38 +515,23 @@ const server = createPageboltServer({ apiKey: process.env.PAGEBOLT_API_KEY }); /
 await server.connect(myTransport);
 ```
 
-Importing `pagebolt-mcp/server` reads no environment variable and starts nothing; each server keeps its own key, so one process can serve several keys. Options: `apiKey`, `baseUrl`, `mode` (`'stdio'`, the CLI's behaviour, or `'hosted'`, the profile used by PageBolt's own hosted endpoint: no file writes, links instead of files, job handles for videos), `userAgent`, `fetch`, `requestContext`.
+Importing `pagebolt-mcp/server` reads no environment variable and starts nothing; each server keeps its own key, so one process can serve several keys. Options: `apiKey`, `baseUrl`, `mode` (`'stdio'`, the CLI's behaviour, or `'hosted'`, the profile used by pagebolt.dev's own hosted endpoint: no file writes, links instead of files, job handles for videos), `userAgent`, `fetch`, `requestContext`.
 
 #### Hosted mode limits
 
 - **One message, at most `policy.maxMessageBytes` bytes** (default 900,000; 98,304 (room for tool discovery including a 256-byte id) to 1,047,552, i.e. 1 MiB minus SSE framing, because the Python MCP SDK client refuses an SSE event over 1,048,576 bytes). The limit is enforced on the transport: every message the server writes (results, errors, progress) is measured as UTF-8 bytes of the JSON the transport sends. A result that is still over it after shaping first loses its `How to fix: ...` guidance item, then becomes a fixed error result (`isError: true`) saying it was withheld; any other oversized response becomes JSON-RPC error `-32603`; an oversized notification is not sent. The request id is never changed.
-- **Request ids: at most 256 bytes** (`JSON.stringify(id)` as UTF-8). Integers and UUIDs always fit. This is an implementation limit of the hosted endpoint (JSON-RPC 2.0 sets none; MCP requires a string or an integer id). A host calls `hostedAdmission(parsedBody)` (`import { hostedAdmission } from 'pagebolt-mcp/server'`) before `transport.handleRequest`: an over-long id gets HTTP 400 with `{ "jsonrpc": "2.0", "error": { "code": -32600, ... }, "id": null }` (the shape the SDK uses for its own admission refusals). If a host skips that step, the server never dispatches such a message (no tool runs, no PageBolt request) and closes the transport.
+- **Request ids: at most 256 bytes** (`JSON.stringify(id)` as UTF-8). Integers and UUIDs always fit. This is an implementation limit of the hosted endpoint (JSON-RPC 2.0 sets none; MCP requires a string or an integer id). A host calls `hostedAdmission(parsedBody)` (`import { hostedAdmission } from 'pagebolt-mcp/server'`) before `transport.handleRequest`: an over-long id gets HTTP 400 with `{ "jsonrpc": "2.0", "error": { "code": -32600, ... }, "id": null }` (the shape the SDK uses for its own admission refusals). If a host skips that step, the server never dispatches such a message (no tool runs, no pagebolt.dev request) and closes the transport.
 - **`record_video` waiting**: job polls start at least `max(poll_after_s, 1)` seconds apart (5 s), measured start to start; a later poll starts only with at least 1 s of the `wait_s` budget left, otherwise the job handle comes back; at most 4 polls per call. With `wait_s: 0` the server returns the job ID without polling. A positive `wait_s` up to 5 allows at most one poll.
 
 ---
 
 ## Pricing
 
-| Plan | Price | Requests/mo | Rate Limit |
-|------|-------|-------------|------------|
-| **Free** | $0 | 100 | 10 req/min |
-| Starter | $29/mo | 5,000 | 60 req/min |
-| Growth | $79/mo | 25,000 | 120 req/min |
-| Scale | $199/mo | 100,000 | 300 req/min |
+[Compare current prices, monthly quotas, rate limits and recording allowances](https://pagebolt.dev/pricing) for Free, Hobby, Starter, Growth, Scale and Pay As You Go.
 
-Free plan requires no credit card. Starter and Growth include a 14-day free trial.
-
----
-
-## Why PageBolt?
-
-- **6 APIs, one key** — screenshot, PDF, OG image, browser automation, video recording, page inspection. Stop paying for separate tools.
-- **Clean captures** — automatic ad blocking, cookie banner removal, chat widget suppression, tracker blocking.
-- **25+ device presets** — iPhone SE to Galaxy S24 Ultra, iPad Pro, MacBook, Desktop 4K.
-- **Ship in 5 minutes** — plain HTTP, no SDKs required, works in any language.
-- **Inline results** — screenshots and OG images appear directly in your AI chat.
-
----
+- Free needs no card. Eligible verified Free accounts can try Hobby, Starter or Growth once per account. A card-backed trial renews at the paid rate unless you cancel.
+- On monthly quotas, a screenshot uses one request and a successful video uses three. Built-in narration has separate plan limits. With your own ElevenLabs key, ElevenLabs bills the voice instead. The video itself still counts.
+- Pay As You Go uses prepaid credit rather than a monthly request quota. See the [API docs](https://pagebolt.dev/docs) for endpoint costs.
 
 ## Links
 
