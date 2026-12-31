@@ -135,7 +135,7 @@ Capture a screenshot of a reachable URL, HTML, or Markdown.
 
 Generate a PDF from a reachable URL or HTML content.
 
-**Parameters:** `url` or `html` (one required), `format` (A4/Letter/Legal/Tabloid/A3/A5), `landscape`, `margin`, `scale`, `pageRanges`, `delay`, `saveTo` (stdio only). Hosted MCP returns a signed link when available or embeds the PDF if it fits.
+**Parameters:** `url` or `html` (one required), `format` (for example A4, Letter or Legal), `landscape`, `margin`, `scale`, `pageRanges`, `delay`, `saveTo` (stdio only). Hosted MCP returns a signed link when available or embeds the PDF if it fits.
 
 **Example prompts:**
 - (stdio) "Generate a PDF of https://example.com and save it to ./report.pdf"
@@ -207,7 +207,7 @@ Page-derived text (including `dom_text`) is always wrapped in `UNTRUSTED PAGE CO
 
 Build editable JSON without running the steps. Paste it into the dashboard Sequence builder with *Import JSON*. Returning JSON alone uses no quota. `save: true` also writes to Saved Automations for the dashboard and Chrome extension Library. Saving counts as a request on quota plans and is subject to storage limits.
 
-**Required:** `name` (non-blank, up to 100 characters) and `steps` (non-empty). Use the action fields above. For `scroll`, include a selector or coordinate. Use placeholders such as `{{password}}` instead of real passwords.
+**Required:** `name` (non-blank, up to 100 characters) and `steps` (non-empty). Use the action fields above. For `scroll`, include `selector`, `x` or `y`. For video playback use `selector` or `y`. Use placeholders such as `{{password}}` instead of real passwords.
 
 **Options:** `type` (`video` by default, or `sequence`), `description`, `viewport` (both `width` and `height`), `save`. Video exports also accept `pace` (number from 0.5 to 3), `audioGuide` (`pacing`: `overlap` or `sequential`) and `format`.
 
@@ -241,7 +241,7 @@ Record a professional demo video of a multi-step browser automation sequence wit
 **Key parameters:**
 - `steps` (required): a non-empty array of `run_sequence` actions, plus `highlight` with a `selector`. Omit `screenshot`, `pdf` and `diff`. For `scroll`, supply `selector` or numeric `y`.
 - `format`: `mp4` (default) on all plans. `webm` requires Starter, Growth, Scale or Pay As You Go. `gif` requires Growth or Scale and cannot include narration.
-- `framerate`: 24, 30, or 60 fps (default: 30)
+- `framerate`: 24, 30 or 60 fps (default: 30). GIF encoding has a separate frame rate that this tool does not expose.
 - `pace`: speed preset: `"fast"`, `"normal"`, `"slow"`, `"dramatic"`, `"cinematic"`, or a number 0.25–6.0
 - `cursor`: style (`highlight`/`circle`/`spotlight`/`dot`/`classic`), color, size, smoothing, persist
 - `clickEffect`: style (`ripple`/`pulse`/`ring`), color
@@ -304,7 +304,7 @@ Check that selectors still match after navigation or a page update.
 
 **5. Write an outro in the narration script**
 
-In script mode, include at least one `{{N}}` marker to cue a step. Start at `{{0}}` and count wait steps too. Finish the last sentence after the final marker.
+For narration, set `audioGuide.enabled` to `true`. Add `narration` to individual steps or use `audioGuide.script` with at least one `{{N}}` marker. Start at `{{0}}` and count wait steps too. Finish the last sentence after the final marker.
 
 ```json
 {
@@ -400,7 +400,7 @@ Poll a single job **for free**. When the job completes, `get_job` returns the av
 **Parameters:** `job_id` (required), `wait_s` (hosted only, 0–30 seconds, default 0).
 
 **Example prompt:**
-- "Check the status of video job abc123"
+- "Check the status using the job ID from my last recording"
 
 ---
 
@@ -512,7 +512,7 @@ Importing `pagebolt-mcp/server` reads no environment variable and starts nothing
 
 [Compare current prices, monthly quotas, rate limits and recording allowances](https://pagebolt.dev/pricing) for Free, Hobby, Starter, Growth, Scale and Pay As You Go.
 
-- Free needs no card. Eligible verified Free accounts can try Hobby, Starter or Growth. A card-backed trial renews at the paid rate unless you cancel.
+- Free needs no card. Eligible verified Free accounts can try Hobby, Starter or Growth once per account. A card-backed trial renews at the paid rate unless you cancel.
 - On monthly quotas, a screenshot uses one request and a successful video uses three. Built-in narration has separate plan limits. With your own ElevenLabs key, ElevenLabs bills the voice instead. The video itself still counts.
 - Pay As You Go uses prepaid credit rather than a monthly request quota. See the [API docs](https://pagebolt.dev/docs) for endpoint costs.
 
