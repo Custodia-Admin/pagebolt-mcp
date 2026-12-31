@@ -247,7 +247,7 @@ Pay as you go (PAYG): $0.20 per call including tools. A failed run with HTTP 200
 - "On https://example.com, open the link and report the page title"
 - "Find the pricing page and list the available plans"
 
-**Tip:** The agent may visit any public host. Private addresses are blocked. The HTTP request times out after 35 seconds. Avoid destructive actions.
+**Tip:** The agent may visit any public host. Private addresses are blocked. Act stops after 110 seconds. Avoid destructive actions.
 
 **Not supported:** `allowedDomains`, `credentials` and `session_id`. Versions 1.17.1 and 1.18.0 still list some of them, but a request that contains one is refused. Nothing runs and nothing is charged.
 
